@@ -121,3 +121,40 @@ class TestRouteGuards:
         source = inspect.getsource(bob.insights)
         assert "status_code=503" in source
         assert "status_code=422" in source
+
+
+class TestTheDashboardCredentialActuallyReachesTheEndpoint:
+    def client(self, monkeypatch, secret):
+        from fastapi.testclient import TestClient
+        from backend.api.main import app
+        monkeypatch.setenv('SOURCE_COMMAND_SECRET', secret)
+        stub(monkeypatch, overview())
+        return TestClient(app)
+
+    def test_the_header_the_dashboard_sends_is_accepted(self, monkeypatch):
+        secret = 's' * 48
+        with self.client(monkeypatch, secret) as client:
+            response = client.get('/api/bob/insights?limit=5', headers={'X-Source-Command-Secret': secret})
+        assert response.status_code == 200
+        assert response.json()['schema_version'] == 1
+
+    def test_no_credential_is_refused(self, monkeypatch):
+        with self.client(monkeypatch, 'd' * 48) as client:
+            response = client.get('/api/bob/insights?limit=5')
+        assert response.status_code == 401
+
+    def test_a_wrong_secret_is_refused(self, monkeypatch):
+        with self.client(monkeypatch, 'e' * 48) as client:
+            response = client.get('/api/bob/insights?limit=5', headers={'X-Source-Command-Secret': 'f' * 48})
+        assert response.status_code == 401
+
+    def test_a_short_secret_is_refused_even_when_it_matches(self, monkeypatch):
+        with self.client(monkeypatch, 'g' * 8) as client:
+            response = client.get('/api/bob/insights?limit=5', headers={'X-Source-Command-Secret': 'g' * 8})
+        assert response.status_code == 401
+
+    def test_the_limit_guard_still_runs_behind_authentication(self, monkeypatch):
+        secret = 'h' * 48
+        with self.client(monkeypatch, secret) as client:
+            response = client.get('/api/bob/insights?limit=101', headers={'X-Source-Command-Secret': secret})
+        assert response.status_code == 422
