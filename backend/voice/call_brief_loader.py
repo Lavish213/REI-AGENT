@@ -8,6 +8,8 @@ _PHASE_TO_STAGE = {'VERIFY': 'STAGE_1_QUALIFY', 'LIGHT_DISCOVERY': 'STAGE_2_DISC
 _BOXES = {'right_person', 'property_confirmed', 'identity', 'occupancy', 'condition', 'timeline', 'motivation', 'next_step', 'none'}
 _MOODS = {'unknown', 'guarded', 'open', 'skeptical', 'distressed', 'motivated'}
 _SUPPRESSION_REASON = 'suppression_not_cleared'
+_LEGACY_VERIFICATION = 'trusted_input_attestations_not_independent_source_research'
+_VERIFICATION_CLASSES = frozenset({'independently_retrieved', 'operator_attested', 'no_accepted_evidence', _LEGACY_VERIFICATION})
 
 
 def _text(value, maximum):
@@ -124,7 +126,7 @@ def validated_valuation(report, lead_id):
     except (KeyError, TypeError, ValueError):
         return {}
     verification = report.get('evidence_verification')
-    if verification is not None and verification not in {'independently_retrieved', 'operator_attested', 'no_accepted_evidence'}:
+    if verification is not None and verification not in _VERIFICATION_CLASSES:
         return {}
     carried = {key: report[key] for key in ('schema_version', 'lead_id', 'status', 'method', 'purpose', 'as_of', 'comparable_count', 'supported_low_cents', 'point_cents', 'supported_high_cents', 'quote_authorized', 'offer_authorized')}
     carried['evidence_verification'] = verification

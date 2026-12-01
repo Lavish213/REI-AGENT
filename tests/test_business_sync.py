@@ -194,3 +194,42 @@ def test_snapshot_withholds_a_malformed_or_authorized_opportunity(change):
 
 def test_snapshot_without_a_brief_reports_no_opportunity():
     assert business.build_snapshot('lead-1', source())['opportunity'] is None
+
+
+def _valuation(**changes):
+    from datetime import date
+    report = {
+        'schema_version': '1.0', 'lead_id': 'lead-1', 'status': 'ready_advisory',
+        'method': 'evidence_adjusted_sales_comparison', 'purpose': 'after_repair',
+        'as_of': date.today().isoformat(), 'comparable_count': 3,
+        'supported_low_cents': 45000000, 'point_cents': 46000000, 'supported_high_cents': 47000000,
+        'quote_authorized': False, 'offer_authorized': False,
+    }
+    report.update(changes)
+    return report
+
+
+@pytest.mark.parametrize('verification', [
+    'trusted_input_attestations_not_independent_source_research',
+    'independently_retrieved',
+    'operator_attested',
+    'no_accepted_evidence',
+])
+def test_a_valuation_from_any_deployed_bob_still_reaches_sophia(verification):
+    from backend.voice.call_brief_loader import validated_valuation
+    carried = validated_valuation(_valuation(evidence_verification=verification), 'lead-1')
+    assert carried, f'{verification} must not silently drop the valuation'
+    assert carried['point_cents'] == 46000000
+    assert carried['evidence_verification'] == verification
+
+
+def test_a_valuation_with_no_verification_field_still_reaches_sophia():
+    from backend.voice.call_brief_loader import validated_valuation
+    carried = validated_valuation(_valuation(), 'lead-1')
+    assert carried['point_cents'] == 46000000
+    assert carried['evidence_verification'] is None
+
+
+def test_an_unrecognised_verification_class_is_still_refused():
+    from backend.voice.call_brief_loader import validated_valuation
+    assert validated_valuation(_valuation(evidence_verification='invented_class'), 'lead-1') == {}
