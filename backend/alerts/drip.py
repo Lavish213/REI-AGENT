@@ -247,6 +247,12 @@ def _process_lead(lead: dict) -> None:
     else:
         body = _render(template, lead, prop)
 
+    if is_first_message and "automat" not in body.lower():
+        if sequence_name.endswith("_es"):
+            body = body + " Sophia es una asistente automatizada."
+        else:
+            body = body + " Sophia is an automated assistant."
+
     if is_first_message and "reply stop" not in body.lower():
         body = body + " Reply STOP to opt out"
 
@@ -321,7 +327,7 @@ def handle_inbound_reply(from_phone: str, body: str, message_sid: str) -> str:
     score = prop.get("distress_score", 0)
     current_day = lead.get("drip_day", -1)
     sequence_name = lead.get("drip_sequence", "seller")
-    is_spanish = "es" in sequence_name
+    is_spanish = sequence_name.endswith("_es")
 
     if any(kw in body_lower for kw in HOT_KEYWORDS):
         pause_lead_drip(lead_id)
