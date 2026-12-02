@@ -70,7 +70,6 @@ _REPEATABLE_STARTERS = [
 
 _MAX_REPEAT_WINDOW = 6  # broader window — allow more repetition than before
 
-# Setup/orchestration phrases that must never reach the caller
 _LEAKAGE_PATTERNS = [
     re.compile(r"\[name\]", re.I),
     re.compile(r"\[address\]", re.I),
@@ -80,15 +79,26 @@ _LEAKAGE_PATTERNS = [
     re.compile(r"owner.{0,5}s name and address", re.I),
     re.compile(r"\bOUTBOUND\b"),
     re.compile(r"\bINBOUND\b"),
-    re.compile(r"\bmax(imum)?\s+(offer|we\s+can\s+pay)\b", re.I),
-    re.compile(r"\bour\s+max\s+is\b", re.I),
-    re.compile(r"\bafter[- ]repair[- ]value\b", re.I),
-    re.compile(r"\bARV\s+is\b", re.I),
     re.compile(r"\bdistress\s+score\b", re.I),
     re.compile(r"\b(claude|anthropic|openai|chatgpt|gpt-\d|gemini)\b", re.I),
     re.compile(r"\blead\s+score\b", re.I),
     re.compile(r"\bcomposite\s+score\b", re.I),
 ]
+
+_FIGURE_GATED_PATTERNS = [
+    re.compile(r"\bmax(imum)?\s+(offer|we\s+can\s+pay)\b", re.I),
+    re.compile(r"\bour\s+max\s+is\b", re.I),
+    re.compile(r"\bafter[- ]repair[- ]value\b", re.I),
+    re.compile(r"\bARV\s+is\b", re.I),
+]
+
+_FIGURE = re.compile(
+    r"\$\s?\d"
+    r"|\b\d{3,}\b"
+    r"|\b\d+(?:\.\d+)?\s*(?:k|grand|thousand|million)\b"
+    r"|\b(?:hundred|thousand|million)\b",
+    re.I,
+)
 
 _INTERNAL_PROPERTY_LABEL = re.compile(
     r"(?:the\s+)?QA TEST ONLY\s*-\s*DO NOT CONTACT(?:\s+property)?",
@@ -96,6 +106,10 @@ _INTERNAL_PROPERTY_LABEL = re.compile(
 )
 
 _LEAKAGE_SAFE = "Hey, this is Sophia with San Joaquin House Buyers. Did I catch you at an okay time?"
+
+_LEAKAGE_SAFE_MIDCALL = "Sorry — let me say that another way."
+
+_LEAKAGE_SAFE_FIGURE = "I'd rather have the team confirm an exact number with you."
 
 
 def _apply_openers(text: str) -> str:
@@ -135,15 +149,27 @@ class AISoftenerProcessor(FrameProcessor):
         if not text or not text.strip():
             return text
 
-        # Block setup/orchestration leakage before it reaches TTS
         for pattern in _LEAKAGE_PATTERNS:
             if pattern.search(text):
+                recovery = _LEAKAGE_SAFE if self._turn_count == 0 else _LEAKAGE_SAFE_MIDCALL
                 logger.error(
-                    "leakage_blocked pattern={} text_preview={}",
+                    "leakage_blocked kind=template turn={} pattern={} text_preview={}",
+                    self._turn_count,
                     pattern.pattern,
                     text[:80],
                 )
-                return _LEAKAGE_SAFE
+                return recovery
+
+        if _FIGURE.search(text):
+            for pattern in _FIGURE_GATED_PATTERNS:
+                if pattern.search(text):
+                    logger.error(
+                        "leakage_blocked kind=figure turn={} pattern={} text_preview={}",
+                        self._turn_count,
+                        pattern.pattern,
+                        text[:80],
+                    )
+                    return _LEAKAGE_SAFE_FIGURE
 
         original = text
         text = _INTERNAL_PROPERTY_LABEL.sub("the property", text)
