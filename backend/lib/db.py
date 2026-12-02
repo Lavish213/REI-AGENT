@@ -2384,6 +2384,29 @@ def email_reply_is_stop(text):
     return isinstance(text, str) and text.strip().lower() in {"stop", "unsubscribe", "remove me", "do not contact me"}
 
 
+def suppress_lead_from_email_stop(thread_token):
+    if not isinstance(thread_token, str) or not 0 < len(thread_token) <= 48:
+        raise ValueError("Bounded thread token required")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    with _workflow_journal() as connection:
+        thread = connection.execute("SELECT lead_id FROM email_threads WHERE tenant=? AND token=?", (tenant, thread_token)).fetchone()
+    if thread is None:
+        raise ValueError("Verified thread binding required")
+    lead_id = thread["lead_id"]
+    try_write("email_stop_lead", mark_lead_opted_out, lead_id)
+    lead = get_lead_with_property(lead_id)
+    phone = ((lead or {}).get("owner_phone") or "").strip()
+    if not phone:
+        logger.info("email_stop_no_phone lead_id={}", lead_id)
+        return {"lead_id": lead_id, "phone_suppressed": False}
+    staged = stage_contact_suppression(tenant, phone, lead_id=lead_id, method="email_stop")
+    try_write("email_stop_dnc", add_to_dnc, tenant, phone, "email_stop")
+    if not staged and not phone_is_do_not_call(phone):
+        raise RuntimeError("Email STOP suppression was not acknowledged")
+    logger.info("email_stop_suppressed lead_id={} staged={}", lead_id, staged)
+    return {"lead_id": lead_id, "phone_suppressed": True}
+
+
 def local_lead_reply_hold(lead_id):
     tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
     with _workflow_journal() as connection:

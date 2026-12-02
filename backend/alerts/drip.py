@@ -65,7 +65,7 @@ SEQUENCES: dict[str, list[tuple[int, str]]] = {
         (7, "{first_name} \u2014 Sophia. Got a deal in {city}. Interested? I'll send details."),
     ],
     "call_followup": [
-        (0, "Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. Feel free to text me anytime!"),
+        (0, "Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. If you text back it goes straight to our team."),
     ],
     "seller_es": [
         (0, "Oye \u2014 \u00bferes el due\u00f1o de {address}? - Sophia"),
@@ -383,7 +383,7 @@ def send_appointment_reminder(lead_id: str, phone: str, first_name: str, address
 
 
 def send_post_call_sms(lead_id: str, phone: str, first_name: str, address: str) -> bool:
-    body = f"Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. Feel free to text me anytime!"
+    body = f"Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. If you text back it goes straight to our team."
     return send_drip_sms(to=phone, body=body, lead_id=lead_id)
 
 
