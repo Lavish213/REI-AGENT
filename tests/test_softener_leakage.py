@@ -76,3 +76,30 @@ class TestRecoveryNeverResetsMidCall:
     def test_every_recovery_line_is_non_empty(self):
         for recovery in RECOVERIES:
             assert recovery.strip()
+
+
+class TestOnlySpokenWordsReachTheCaller:
+    @pytest.mark.parametrize('text,spoken', [
+        ('[WARMLY] Yeah I hear you on that.', 'Yeah I hear you on that.'),
+        ('[PAUSE] Okay so the roof is the big one.', 'Okay so the roof is the big one.'),
+        ('**Yeah** that makes sense to me.', 'Yeah that makes sense to me.'),
+        ('<break time="300ms"/> So what is the timeline?', 'So what is the timeline?'),
+        ('## Next steps', 'Next steps'),
+        ('- first thing', 'first thing'),
+        ('`roof` needs work.', 'roof needs work.'),
+    ])
+    def test_markup_is_stripped_but_the_words_survive(self, text, spoken):
+        assert midcall()._soften(text) == spoken
+
+    def test_a_frame_that_is_only_markup_becomes_empty(self):
+        assert midcall()._soften('---') == ''
+
+    def test_ordinary_speech_keeps_its_words(self):
+        text = 'Totally, the roof is the big one here.'
+        assert midcall()._soften(text) == text
+
+    def test_stripping_runs_after_the_safety_net_so_a_tagged_disclosure_is_still_caught(self):
+        assert midcall()._soften('[WARMLY] our max is $240,000.') == _LEAKAGE_SAFE_FIGURE
+
+    def test_a_tagged_template_leak_is_still_caught(self):
+        assert midcall()._soften('[WARMLY] Hey [name] at [address].') == _LEAKAGE_SAFE_MIDCALL

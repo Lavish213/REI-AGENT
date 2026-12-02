@@ -92,6 +92,16 @@ _FIGURE_GATED_PATTERNS = [
     re.compile(r"\bARV\s+is\b", re.I),
 ]
 
+_SPOKEN_ONLY = [
+    re.compile(r"<[a-z_/][^>]{0,60}>", re.I),
+    re.compile(r"\[[A-Z][A-Z_ ]{0,40}\]"),
+    re.compile(r"^#{1,6}\s+", re.M),
+    re.compile(r"^\s*[-*+]\s+", re.M),
+    re.compile(r"^-{3,}$", re.M),
+    re.compile(r"\*{1,3}"),
+    re.compile(r"`+"),
+]
+
 _FIGURE = re.compile(
     r"\$\s?\d"
     r"|\b\d{3,}\b"
@@ -118,6 +128,12 @@ def _apply_openers(text: str) -> str:
         if new_text != text:
             return new_text.lstrip()
     return text
+
+
+def _spoken_words_only(text: str) -> str:
+    for pattern in _SPOKEN_ONLY:
+        text = pattern.sub("", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
 def _apply_contractions(text: str) -> str:
@@ -172,6 +188,10 @@ class AISoftenerProcessor(FrameProcessor):
                     return _LEAKAGE_SAFE_FIGURE
 
         original = text
+        text = _spoken_words_only(text)
+        if not text:
+            logger.warning("markup_only_frame_dropped text_preview={}", original[:80])
+            return ""
         text = _INTERNAL_PROPERTY_LABEL.sub("the property", text)
         # Strip robotic openers
         text = _apply_openers(text)
