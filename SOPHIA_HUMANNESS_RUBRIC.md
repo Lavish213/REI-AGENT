@@ -129,7 +129,15 @@ is not what this rubric measures.
 | A6 | Reaction specificity | 2 | 6 | The loaded prompt explicitly requires a specific reaction and bans rotating stock acknowledgments. No mechanism enforces it; cannot be confirmed without simulation. |
 
 **440 lines of naturalness machinery is built and inert** — the three modules in
-A3, A4 and A5. This is the single largest cheap win available.
+A3, A4 and A5.
+
+**Correction, 2026-12-02.** An earlier version of this document called wiring
+all three "the single largest cheap win available" and scored it at +0.8. That
+estimate was wrong, because it was made from the code existing rather than from
+the code working. Only `BackchannelProcessor` was actually ready; it is now
+wired behind `VOICE_BACKCHANNEL_ENABLED`, default off. The other two are not
+merely unwired, they are non-functional as written. See step 2 below for the
+evidence.
 
 ### Section B — Organic conversation flow: 6.4 / 10
 
@@ -247,17 +255,68 @@ patterns that cannot distinguish a concept from a figure:
 Add a regression test asserting that the three probes above survive, and that a
 real figure disclosure ("our max is $240,000") is still blocked.
 
-### 2. Wire the three dormant naturalness modules — A3, A4, A5
+### 2. The dormant naturalness modules — A3, A4, A5
 
-**+0.8 overall.** `FillerGapProcessor`, `BackchannelProcessor` and
-`SpeechChunker` are written, total 440 lines, and referenced nowhere. Wire them
-into the pipeline in that order, each behind an env flag so they can be rolled
-back independently, and extend `_assert_pipeline_safety` to cover them once they
-are proven. Backchannels need care: they must suppress during the seller's
-emotional beats, which `emotional_engine` can already signal.
+**+0.35 overall, not +0.8, and only one of the three was usable.**
 
-This cannot be graded above 6 without live audio, so pair the wiring with a
-level-3 pipeline test and then a level-4 call.
+**`BackchannelProcessor` — done.** It was genuinely ready: it already suppresses
+during HOSTILE and GRIEVING states and BLOCKING resistance, caps at two per
+turn, requires eight words first, avoids repeating itself and refuses to fire on
+a question. Wired behind `VOICE_BACKCHANNEL_ENABLED`, default off, with thirty
+tests. Two assumptions were checked against pipecat 1.12.0 rather than trusted:
+`TTSTextFrame` is an `AggregatedTextFrame`, which the TTS service routes
+straight to `_push_tts_frames`, so it does produce immediate speech; and the
+output transport pushes `BotStartedSpeakingFrame` both downstream and upstream,
+so the do-not-talk-over-Sophia guard works at that pipeline position. A4 cannot
+be graded above 6 without a live call, so enabling it needs audio, not more
+unit tests.
+
+**`FillerGapProcessor` — do not wire as written.** Three reasons, in order of
+severity:
+
+1. It fires on *every* `UserStoppedSpeakingFrame`, with no probability gate and
+   no emotional-state suppression. If it worked, Sophia would emit a filler
+   after every single seller turn. That is the fixed cadence the loaded prompt
+   forbids ("do not force fillers, laughter, accents, greetings, or
+   acknowledgments into every response") and which criterion A3 says disqualifies
+   a 10. Wiring it would *lower* this score, not raise it.
+2. It injects raw audio directly into `transport_output`, bypassing
+   `AISoftenerProcessor`, `FairHousingFilter`, `ComplianceOutputFilter` and
+   `TranscriptJournal`. Filler speech would never be journaled, so the QA grader
+   could not see it.
+3. `pregenerate_filler_clips` is called nowhere, so `clips` is empty and
+   `process_frame` short-circuits on `and self._clips`. As it stands it is a
+   guaranteed no-op, which is why nobody noticed points 1 and 2.
+
+Also `asyncio.create_task` is called without retaining the task, so it can be
+garbage collected mid-flight.
+
+To earn A3 this needs a probability gate, suppression driven by
+`emotional_engine`, a decision about whether pre-generated clips are worth the
+Cartesia calls and the compliance bypass, and a path that journals what was
+spoken.
+
+**`SpeechChunker` — do not wire as written. It defeats streaming.** It swallows
+every `TextFrame` and `TTSTextFrame` without pushing, buffering until
+`LLMFullResponseEndFrame` arrives. Measured directly against pipecat 1.12.0:
+three streamed text frames produced **zero** emitted frames, and all four chunks
+appeared only after the end frame. So nothing is spoken until the whole response
+has generated, adding latency equal to full generation time and undoing
+`SentenceStreamProcessor`. On a phone call, latency is the most audible robotic
+tell, so this trades a small A5 gain for a large B5 loss.
+
+The same run also showed the output is mangled. Input "Yeah so the ARV on that
+one is around what it would be worth fixed up." produced `"Yeah."` as its own
+chunk, then `"so the what it'd be worth after repairs on that one is around what
+it"` — the jargon substitution fired inside "the ARV", and the word-limit split
+cut mid-clause.
+
+The jargon table and the tag/markdown stripping are genuinely worth keeping,
+because they enforce prompt rules mechanically and would stop "ARV" reaching TTS
+at all. Those are pure text transforms. The right move is to lift them into the
+existing `AISoftenerProcessor`, which already runs per sentence and preserves
+streaming, and to leave the buffering chunker alone until someone wants
+emotional pacing badly enough to rebuild it without buffering.
 
 ### 3. Delete or wire the dead prompt files — prevents regression
 
@@ -333,11 +392,16 @@ SMS/email transcript rubric so sections C, D and E stop being hand-graded.
 | Step | Overall after |
 |---|---:|
 | Current | 4.9 |
-| 1 — leakage filter | 6.1 |
-| 2 — wire naturalness modules | 6.9 |
-| 4 — conversational text | 7.9 |
-| 5, 6, 7 — consent, disclosure, facts | 8.8 |
-| 8 — semantic turn detection | 9.1 |
+| 1 — leakage filter (landed) | 6.1 |
+| 2 — backchannel wired, filler and chunker refused (landed) | 6.45 |
+| 4 — conversational text | 7.45 |
+| 5, 6, 7 — consent, disclosure, facts | 8.35 |
+| 8 — semantic turn detection | 8.6 |
+
+The ceiling dropped from 9.1 to 8.6 because two of the three naturalness
+modules turned out to be unusable rather than merely unwired. Earning the
+missing A3 and A5 points now means writing a gated filler and a non-buffering
+chunker, not wiring what exists.
 
 Above roughly 9.1 the remaining points are in A3, A4, A5 and B5, which **cannot
 be earned by code review** — they need a live-call campaign against the scenario
