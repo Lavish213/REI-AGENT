@@ -7,6 +7,9 @@ from loguru import logger
 _PHASE_TO_STAGE = {'VERIFY': 'STAGE_1_QUALIFY', 'LIGHT_DISCOVERY': 'STAGE_2_DISCOVER', 'QUALIFY': 'STAGE_3_PRECLOSE', 'NEXT_STEP': 'STAGE_4_CLOSE', 'WRAP': 'STAGE_5_WRAP'}
 _BOXES = {'right_person', 'property_confirmed', 'identity', 'occupancy', 'condition', 'timeline', 'motivation', 'next_step', 'none'}
 _MOODS = {'unknown', 'guarded', 'open', 'skeptical', 'distressed', 'motivated'}
+_SUPPRESSION_REASON = 'suppression_not_cleared'
+_LEGACY_VERIFICATION = 'trusted_input_attestations_not_independent_source_research'
+_VERIFICATION_CLASSES = frozenset({'independently_retrieved', 'operator_attested', 'no_accepted_evidence', _LEGACY_VERIFICATION})
 
 
 def _text(value, maximum):
@@ -35,6 +38,8 @@ def _valid_brief(brief, lead_id):
         return False
     if brief.get('ready_for_call') is not False:
         return False
+    if brief.get('blocked_reasons') is not None and not _strings(brief.get('blocked_reasons')):
+        return False
     try:
         created = datetime.fromisoformat(brief['created_at'].replace('Z', '+00:00'))
         expires = datetime.fromisoformat(brief['expires_at'].replace('Z', '+00:00'))
@@ -52,6 +57,8 @@ def load_brief_into_ctx(call_ctx, brief):
     call_ctx.bob_avoid = []
     call_ctx.bob_escalation_rules = []
     call_ctx.bob_opener_hint = None
+    call_ctx.bob_blocked_reasons = []
+    call_ctx.bob_suppression_flagged = False
     call_ctx.bob_valuation = {}
     call_ctx.bob_county_context = {}
     call_ctx.bob_california_context = {}
@@ -66,6 +73,11 @@ def load_brief_into_ctx(call_ctx, brief):
     call_ctx.bob_avoid = list(brief['avoid'])
     call_ctx.bob_escalation_rules = list(brief['escalation_rules'])
     call_ctx.bob_opener_hint = brief.get('opener_hint')
+    reasons = brief.get('blocked_reasons') or []
+    call_ctx.bob_blocked_reasons = list(reasons)
+    call_ctx.bob_suppression_flagged = _SUPPRESSION_REASON in reasons
+    if call_ctx.bob_suppression_flagged:
+        logger.warning('call_brief_suppression_flagged lead_id={} reasons={}', call_ctx.lead_id, list(reasons))
     evidence = brief.get('evidence')
     report = evidence.get('valuation') if isinstance(evidence, dict) else None
     call_ctx.bob_valuation = validated_valuation(report, call_ctx.lead_id)
@@ -73,7 +85,7 @@ def load_brief_into_ctx(call_ctx, brief):
     call_ctx.bob_county_context = validated_county_context(local, call_ctx.lead_id)
     statewide = evidence.get('california_context') if isinstance(evidence, dict) else None
     call_ctx.bob_california_context = validated_california_context(statewide, call_ctx.lead_id)
-    logger.info('call_brief_loaded lead_id={} phase={} box={}', call_ctx.lead_id, brief['phase'], brief['missing_box'])
+    logger.info('call_brief_loaded lead_id={} phase={} box={} blocked={} suppression={}', call_ctx.lead_id, brief['phase'], brief['missing_box'], len(call_ctx.bob_blocked_reasons), call_ctx.bob_suppression_flagged)
     return True
 
 
@@ -113,7 +125,74 @@ def validated_valuation(report, lead_id):
             return {}
     except (KeyError, TypeError, ValueError):
         return {}
-    return {key: report[key] for key in ('schema_version', 'lead_id', 'status', 'method', 'purpose', 'as_of', 'comparable_count', 'supported_low_cents', 'point_cents', 'supported_high_cents', 'quote_authorized', 'offer_authorized')}
+    verification = report.get('evidence_verification')
+    if verification is not None and verification not in _VERIFICATION_CLASSES:
+        return {}
+    carried = {key: report[key] for key in ('schema_version', 'lead_id', 'status', 'method', 'purpose', 'as_of', 'comparable_count', 'supported_low_cents', 'point_cents', 'supported_high_cents', 'quote_authorized', 'offer_authorized')}
+    carried['evidence_verification'] = verification
+    return carried
+
+
+_OPPORTUNITY_READINESS = {'HOT_BUY', 'WATCH_LIST', 'ARCHIVED'}
+_OPPORTUNITY_GRADES = {'A', 'B', 'C', 'D', 'F'}
+_OPPORTUNITY_LEVELS = {'verified', 'supported', 'thin', 'unusable'}
+_OPPORTUNITY_MONEY = ('arv_point_cents', 'repair_estimate_cents', 'asking_price_cents', 'purchase_limit_cents', 'headroom_cents')
+
+
+def _string_list(value):
+    return list(value) if _strings(value) else []
+
+
+def _opportunity_money(value, signed=False):
+    if value is None:
+        return None
+    if type(value) is not int or abs(value) > 10**14 or (not signed and value < 0):
+        raise ValueError('Bounded opportunity money required')
+    return value
+
+
+def validated_opportunity(report):
+    if not isinstance(report, dict) or report.get('schema_version') != '1.0':
+        return {}
+    if report.get('quote_authorized') is not False or report.get('offer_authorized') is not False:
+        return {}
+    if report.get('readiness') not in _OPPORTUNITY_READINESS:
+        return {}
+    grade = report.get('grade')
+    if grade is not None and grade not in _OPPORTUNITY_GRADES:
+        return {}
+    if report.get('evidence_confidence') not in _OPPORTUNITY_LEVELS:
+        return {}
+    economics = report.get('economics')
+    if not isinstance(economics, dict) or economics.get('state') not in {'known', 'unknown'}:
+        return {}
+    try:
+        money = {key: _opportunity_money(economics.get(key), signed=key == 'headroom_cents') for key in _OPPORTUNITY_MONEY}
+    except ValueError:
+        return {}
+    bps = economics.get('headroom_bps')
+    if bps is not None and (type(bps) is not int or abs(bps) > 10**6):
+        return {}
+    if economics.get('state') == 'known' and any(money[key] is None for key in ('arv_point_cents', 'asking_price_cents', 'purchase_limit_cents')):
+        return {}
+    return {
+        'schema_version': report['schema_version'],
+        'grade': grade,
+        'readiness': report['readiness'],
+        'evidence_confidence': report['evidence_confidence'],
+        'economics_state': economics['state'],
+        'limit_method': economics.get('limit_method') if isinstance(economics.get('limit_method'), str) else None,
+        'profit_at_asking_cents': _opportunity_money(economics.get('profit_at_asking_cents'), signed=True),
+        'missing_facts': _string_list(report.get('missing_facts')),
+        'opportunity_signals': _string_list(report.get('opportunity_signals')),
+        'contradictory_evidence': _string_list(report.get('contradictory_evidence')),
+        'lockout_class': report.get('lockout_class') if isinstance(report.get('lockout_class'), str) else None,
+        'next_action': report.get('next_action') if isinstance(report.get('next_action'), str) else None,
+        'headroom_bps': bps,
+        'quote_authorized': False,
+        'offer_authorized': False,
+        **money,
+    }
 
 
 def valuation_guidance(report, lead_id, identity_confirmed=False, property_confirmed=False):
