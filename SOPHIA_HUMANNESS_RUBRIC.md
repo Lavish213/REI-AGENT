@@ -378,7 +378,27 @@ after a short answer. A semantic end-of-turn model addresses both. This is the
 one item where the external research now running should inform the choice before
 we commit.
 
-### 9. Extend the grader to measure this rubric — makes the score real
+### 9. Extend the grader to measure this rubric — partly landed
+
+**Landed for voice.** `backend/qa/humanness.py` scores the deterministic part of
+this rubric from a transcript with no model call, and `grade_call` now attaches
+it as `humanness` without touching the meaning of `overall_score`. Four gates
+are measured — greeting reset after the first turn, the same stock opener twice
+in a row, markup or a stage direction reaching the caller, and a referral asked
+after a refusal — plus five criteria: canned openers, informal register,
+reaction variety, repeated questions and turn discipline. A gate failure now
+raises the owner alert even when the model score is healthy, and the report
+carries `verdict: gate_failure` so a high criterion average cannot be misread
+as a pass.
+
+Measuring it immediately found a real inconsistency: the softener was replacing
+"I understand" with "I hear you" and "That makes sense" with "Yeah that makes
+sense", both of which the loaded prompt bans as turn openers. Those two now
+strip instead of substituting.
+
+**Still to do:** sections C, D and E. There is no SMS or email transcript
+rubric, so text and email remain hand-graded, and cross-channel consent is not
+checked by anything automatic.
 
 The current grader scores 12 transcript dimensions for voice only, and nothing
 for text or email. It cannot see opener repetition rate, greeting resets,

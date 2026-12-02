@@ -103,3 +103,19 @@ class TestOnlySpokenWordsReachTheCaller:
 
     def test_a_tagged_template_leak_is_still_caught(self):
         assert midcall()._soften('[WARMLY] Hey [name] at [address].') == _LEAKAGE_SAFE_MIDCALL
+
+
+class TestTheSoftenerDoesNotCreateABannedOpener:
+    def softened(self, text):
+        from backend.voice.processors.ai_softener import AISoftenerProcessor
+        processor = AISoftenerProcessor()
+        processor._turn_count = 5
+        return processor._soften(text)
+
+    @pytest.mark.parametrize('text', [
+        'I understand. It is a big decision.',
+        'That makes sense. When were you hoping to move?',
+    ])
+    def test_a_banned_opener_is_not_replaced_with_another_banned_opener(self, text):
+        from backend.qa.humanness import _stock_opener
+        assert _stock_opener(self.softened(text)) is None
