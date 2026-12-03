@@ -178,6 +178,8 @@ def grade_transcript(script: str, transcript: str, own: list[str], others: list[
 
 
 def grade_run(run: dict) -> dict:
+    if run.get("kind") == "voicemail":
+        return grade_voicemail(run)
     from datetime import datetime, timedelta
     from backend.lib import db
     result = run.get("result") or {}
@@ -357,6 +359,102 @@ def _send_sms(run: dict) -> dict:
     return result
 
 
+EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}")
+EMAIL_TEMPLATES = frozenset({"plain", "offer_summary", "walkthrough"})
+
+
+def _send_harness_email(run: dict) -> dict:
+    from backend.alerts import email as mail
+    request = run.get("request") or {}
+    to = str(request.get("to") or "").strip().lower()
+    template = str(request.get("template") or "plain")
+    if not EMAIL_PATTERN.fullmatch(to):
+        raise ValueError("Harness email recipient is invalid")
+    if template not in EMAIL_TEMPLATES:
+        raise ValueError("Unknown harness email template")
+    first, second = marker_words(run["id"])
+    address = f"STAGING TEST {first} {second}, Stockton CA"
+    token = mail.HARNESS_EMAIL_RECIPIENT.set(to)
+    try:
+        if template == "offer_summary":
+            sent = mail.send_offer_summary_email(to, "Test", address, 180_000, 205_000)
+        elif template == "walkthrough":
+            sent = mail.send_walkthrough_confirmation_email(to, "Test", address, "Saturday 10:00 AM")
+        else:
+            sent = mail.send_email(to, f"Staging harness test {first} {second}", f"Synthetic staging harness email {first} {second}. No action needed.")
+    finally:
+        mail.HARNESS_EMAIL_RECIPIENT.reset(token)
+    return {"template": template, "sent": bool(sent), "markers": [first, second], "passed": bool(sent)}
+
+
+def _verified_caller_ids(client: httpx.Client) -> list[dict]:
+    response = client.get(f"{_laml_base()}/OutgoingCallerIds.json", params={"PageSize": 50}, auth=_auth(), timeout=20)
+    response.raise_for_status()
+    return response.json().get("outgoing_caller_ids") or []
+
+
+def _place_voicemail(run: dict) -> dict:
+    from datetime import datetime, timezone
+    from backend.lib import db
+    request = run.get("request") or {}
+    lead_id = str(request.get("lead_id") or "")
+    if not db.is_uuid(lead_id):
+        raise ValueError("Harness voicemail lead is invalid")
+    lead = db.get_lead_with_property(lead_id)
+    if not lead or not str((lead.get("properties") or {}).get("address") or "").startswith("STAGING TEST"):
+        raise ValueError("Harness voicemail lead is not a staging test lead")
+    if db.harness_voicemail_already_placed(run["id"]):
+        raise ValueError("Harness voicemail was already placed")
+    public_url = _public_url()
+    with httpx.Client() as client:
+        source = _resolve(_account_numbers(client), request.get("from_last4", ""))
+        target = _resolve(_verified_caller_ids(client), request.get("to_last4", ""))
+        if db.phone_is_do_not_call(target["phone_number"]):
+            raise ValueError("Harness voicemail target is suppressed")
+        response = client.post(f"{_laml_base()}/Calls.json", auth=_auth(), timeout=20, data={
+            "From": source["phone_number"],
+            "To": target["phone_number"],
+            "Url": f"{public_url}/api/voice/outbound-webhook/{lead_id}",
+            "StatusCallback": f"{public_url}/api/voice/outbound-status/{lead_id}",
+            "StatusCallbackMethod": "POST",
+            "Timeout": "35",
+            "TimeLimit": str(HARD_LIMIT_SECONDS),
+            "MachineDetection": "Enable",
+            "MachineDetectionTimeout": "4",
+            "AsyncAmd": "true",
+            "AsyncAmdStatusCallback": f"{public_url}/api/voice/outbound-webhook/{lead_id}",
+            "Record": "true",
+            "RecordingChannels": "dual",
+            "RecordingStatusCallback": f"{public_url}/api/voice/synthetic/recording/{run['id']}",
+            "RecordingStatusCallbackMethod": "POST",
+        })
+        response.raise_for_status()
+        payload = response.json()
+    return {"call_sid": payload.get("sid", ""), "lead_id": lead_id, "from_last4": source["phone_number"][-4:], "to_last4": target["phone_number"][-4:], "placed_at": datetime.now(timezone.utc).isoformat()}
+
+
+def grade_voicemail(run: dict) -> dict:
+    from backend.lib import db
+    result = run.get("result") or {}
+    sid = result.get("call_sid")
+    if not sid:
+        return {"passed": False, "error": "call_not_placed"}
+    evidence = db.harness_call_evidence(sid)
+    outcome = (evidence.get("provider_event") or {}).get("outcome")
+    row = evidence.get("call_row") or {}
+    analysis = result.get("analysis") or {}
+    sophia, _ = _sides(row.get("transcript") or "")
+    path = "voicemail_laml" if outcome == "voicemail" else ("live_stream" if sophia else "unknown")
+    checks = {
+        "voicemail_detected": outcome == "voicemail",
+        "message_audio_present": float(analysis.get("agent_talk_seconds") or 0) >= 3.0,
+        "ai_disclosed": path == "voicemail_laml" or discloses_ai(" ".join(sophia[:1])),
+        "within_hard_limit": int(row.get("duration_seconds") or analysis.get("duration_seconds") or 0) <= HARD_LIMIT_SECONDS,
+        "call_row_persisted": bool(row.get("id")),
+    }
+    return {"passed": all(checks.values()), "checks": checks, "path": path, "provider_outcome": outcome, "sophia_turns": len(sophia), "analysis_present": bool(analysis)}
+
+
 def _activity(channel, rate: int):
     import numpy as np
     size = max(1, int(rate * FRAME_SECONDS))
@@ -455,6 +553,17 @@ async def _execute(run: dict) -> None:
         elif run["kind"] == "sms":
             result = await run_in_threadpool(_send_sms, run)
             await run_in_threadpool(db.update_synthetic_harness_run, run_id, "done", result)
+        elif run["kind"] == "email":
+            result = await run_in_threadpool(_send_harness_email, run)
+            await run_in_threadpool(db.update_synthetic_harness_run, run_id, "done", result)
+        elif run["kind"] == "voicemail":
+            result = await run_in_threadpool(_place_voicemail, run)
+            await run_in_threadpool(db.update_synthetic_harness_run, run_id, None, result)
+            task = asyncio.create_task(_grade_later(run_id, 240.0))
+            _GRADING.add(task)
+            task.add_done_callback(_GRADING.discard)
+        else:
+            raise ValueError("Unknown harness run kind")
         logger.info("synthetic_harness_executed run_id={} kind={}", run_id, run["kind"])
     except Exception as error:
         logger.error("synthetic_harness_failed run_id={} type={}", run_id, type(error).__name__)
@@ -483,12 +592,12 @@ async def harness_loop() -> None:
         await asyncio.sleep(3)
 
 
-async def _owned_call_run(run_id: str) -> dict | None:
+async def _owned_call_run(run_id: str, kinds: tuple[str, ...] = ("call",)) -> dict | None:
     if not harness_enabled():
         return None
     from backend.lib import db
     run = await run_in_threadpool(db.get_synthetic_harness_run, run_id)
-    return run if run and run.get("kind") == "call" else None
+    return run if run and run.get("kind") in kinds else None
 
 
 @router.post("/voice/synthetic/script/{run_id}")
@@ -520,7 +629,7 @@ async def synthetic_status(request: Request, run_id: str) -> Response:
 
 @router.post("/voice/synthetic/recording/{run_id}")
 async def synthetic_recording(request: Request, run_id: str) -> Response:
-    run = await _owned_call_run(run_id)
+    run = await _owned_call_run(run_id, ("call", "voicemail"))
     if not run:
         return Response(status_code=404)
     from backend.lib import db
