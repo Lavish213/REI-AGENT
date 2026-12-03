@@ -2090,8 +2090,11 @@ def dashboard_business_source(lead_id):
     return {"lead": lead, "appointment": reservation, "offers": get_offers_for_lead(lead_id)[:20], "followups": _get_client().table('followups').select('id,state,scheduled_at,followup_type').eq('lead_id', lead_id).order('scheduled_at').limit(20).execute().data or [], "email_replies": _get_client().table('email_reply_events').select('id,body,created_at').eq('lead_id', lead_id).order('created_at', desc=True).limit(20).execute().data or []}
 
 
-def dashboard_lead_refresh_ids(offset=0):
-    rows = _get_client().table("leads").select("id").eq("tenant_id", os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")).order("id").range(offset, offset + 99).execute().data
+def dashboard_lead_refresh_ids(offset=0, changed_since=None):
+    query = _get_client().table("leads").select("id").eq("tenant_id", os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001"))
+    if changed_since:
+        query = query.gt("updated_at", changed_since)
+    rows = query.order("id").range(offset, offset + 99).execute().data
     return [row['id'] for row in rows if row.get('id')]
 
 

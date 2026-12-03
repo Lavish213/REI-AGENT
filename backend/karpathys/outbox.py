@@ -42,24 +42,57 @@ async def recover_events(limit=20):
     return result
 
 
-async def recovery_loop():
-    cycles = 0
-    refresh_offset = 0
+FULL_REFRESH_SECONDS = 6 * 3600
+CHANGED_REFRESH_SECONDS = 60
+CHANGED_OVERLAP_SECONDS = 120
+REFRESH_PAGE_LIMIT = 20
+
+
+async def refresh_business_leads(changed_since):
+    from backend.karpathys.business import publish_business
+    offset = 0
+    published = 0
+    for _ in range(REFRESH_PAGE_LIMIT):
+        lead_ids = await asyncio.to_thread(db.dashboard_lead_refresh_ids, offset, changed_since)
+        for lead_id in lead_ids:
+            try:
+                await publish_business('lead:' + lead_id, lead_id)
+                published += 1
+            except Exception as error:
+                logger.warning('business_lead_refresh_failed lead_id={} type={}', lead_id, type(error).__name__)
+        if len(lead_ids) < 100:
+            break
+        offset += 100
+    return published
+
+
+async def recovery_loop(clock=None):
+    import time
+    from datetime import datetime, timedelta, timezone
+    clock = clock or time.monotonic
+    last_full = None
+    last_changed = None
+    changed_since = None
     while True:
         try:
-            if cycles % 12 == 0:
+            now = clock()
+            if last_full is None or now - last_full >= FULL_REFRESH_SECONDS:
+                started = datetime.now(timezone.utc)
                 try:
-                    from backend.karpathys.business import publish_business
-                    lead_ids = await asyncio.to_thread(db.dashboard_lead_refresh_ids, refresh_offset)
-                    refresh_offset = refresh_offset + 100 if len(lead_ids) == 100 else 0
-                    for lead_id in lead_ids:
-                        try:
-                            await publish_business('lead:' + lead_id, lead_id)
-                        except Exception as error:
-                            logger.warning('business_lead_refresh_failed lead_id={} type={}', lead_id, type(error).__name__)
+                    await refresh_business_leads(None)
+                    last_full = last_changed = now
+                    changed_since = (started - timedelta(seconds=CHANGED_OVERLAP_SECONDS)).isoformat()
                 except Exception as error:
                     logger.warning("business_refresh_failed type={}", type(error).__name__)
-            cycles += 1
+                    last_full = last_changed = now
+            elif changed_since and now - last_changed >= CHANGED_REFRESH_SECONDS:
+                started = datetime.now(timezone.utc)
+                try:
+                    await refresh_business_leads(changed_since)
+                    changed_since = (started - timedelta(seconds=CHANGED_OVERLAP_SECONDS)).isoformat()
+                except Exception as error:
+                    logger.warning("business_refresh_failed type={}", type(error).__name__)
+                last_changed = now
             await recover_events()
             health = await asyncio.to_thread(db.dashboard_event_journal_health)
             if health["dead"] or health["oldest_pending_seconds"] > 300:
