@@ -3049,3 +3049,24 @@ def store_imported_lead_contacts(lead_id, phone=None, email=None):
         values['owner_email'] = email.strip().lower()
     if len(values) > 1:
         _get_client().table('leads').update(values).eq('id', lead_id).execute()
+
+
+def claim_synthetic_harness_run(worker: str) -> dict | None:
+    rows = _get_client().rpc("claim_synthetic_harness_run", {"p_worker": worker, "p_max_active_calls": 2}).execute().data or []
+    return rows[0] if rows else None
+
+
+def update_synthetic_harness_run(run_id: str, status: str | None, patch: dict) -> dict:
+    if not is_uuid(run_id):
+        raise ValueError("Harness run ID must be a UUID")
+    row = _get_client().rpc("update_synthetic_harness_run", {"p_id": run_id, "p_status": status, "p_patch": patch}).execute().data
+    if not row:
+        raise RuntimeError("Harness run update was not confirmed")
+    return row
+
+
+def get_synthetic_harness_run(run_id: str) -> dict | None:
+    if not is_uuid(run_id):
+        return None
+    row = _get_client().rpc("get_synthetic_harness_run", {"p_id": run_id}).execute().data
+    return row if isinstance(row, dict) and row.get("id") else None
