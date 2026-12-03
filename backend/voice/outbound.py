@@ -473,29 +473,35 @@ def call_lead(
         return {"success": False, "reason": "signalwire_error", "error": str(e)}
 
 
-def build_voicemail_laml(lead: dict, prop: dict, language: str = "en") -> str:
-    from xml.sax.saxutils import escape
+def build_voicemail_text(lead: dict, prop: dict, language: str = "en") -> str:
     first_name = _get_first_name(lead, prop)
     address = prop.get("address", "your property")
     agent_phone = os.environ.get("SIGNALWIRE_PHONE", "")
-
     if language == "es":
-        voice = _VM_VOICE_ES
-        rate = _VM_RATE_ES
-        say_text = (
+        return (
             f"Hola {first_name}, soy Sophia, asistente de inteligencia artificial de San Joaquin House Buyers. "
             f"Te llamo sobre tu propiedad en {address}. Nuestro equipo puede hablar contigo sobre una oferta en efectivo. "
             f"Sin reparaciones, sin agentes, y cierre rapido. "
             f"Llamame o mandame mensaje al {agent_phone}. Gracias."
         )
-    else:
-        voice = _VM_VOICE_EN
-        rate = _VM_RATE_EN
-        say_text = (
-            f"Hi {first_name}, this is Sophia, the AI assistant for San Joaquin House Buyers. "
-            f"I was looking at {address} and had a quick question for you. "
-            f"Call or text me back when you get a chance at {agent_phone}. Thanks."
-        )
+    return (
+        f"Hi {first_name}, this is Sophia, the AI assistant for San Joaquin House Buyers. "
+        f"I was looking at {address} and had a quick question for you. "
+        f"Call or text me back when you get a chance at {agent_phone}. Thanks."
+    )
+
+
+def build_screening_text(lead: dict, prop: dict) -> str:
+    first_name = _get_first_name(lead, prop)
+    who = f"for {first_name} " if first_name and first_name.lower() != "there" else ""
+    return f"Hi, this is Sophia, an AI assistant calling {who}from San Joaquin House Buyers about their property. I'll hold for a moment."
+
+
+def build_voicemail_laml(lead: dict, prop: dict, language: str = "en") -> str:
+    from xml.sax.saxutils import escape
+    voice = _VM_VOICE_ES if language == "es" else _VM_VOICE_EN
+    rate = _VM_RATE_ES if language == "es" else _VM_RATE_EN
+    say_text = build_voicemail_text(lead, prop, language)
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
