@@ -121,6 +121,8 @@ async def run_simulation(
     duration_seconds: int = 60,
     client=None,
     grade: bool = True,
+    seller_lines: list[str] | None = None,
+    seller_system: str | None = None,
 ) -> dict:
     profile = profile or random.choice(SELLER_PROFILES)
     prop = prop or SAMPLE_PROPERTY
@@ -148,7 +150,8 @@ async def run_simulation(
     turns = 0
     model = os.environ.get("VOICE_LLM_MODEL", _DEFAULT_LLM_MODEL)
     sophia_system = _build_sophia_prompt(prop)
-    seller_system = _build_seller_prompt(profile, prop)
+    seller_system = seller_system or _build_seller_prompt(profile, prop)
+    forced = list(seller_lines or [])
     opener = _build_opener({"is_outbound": True, "owner_first_name": profile["name"].split()[0]})
     remember_assistant_turn(ctx, opener)
     sophia_messages.append({"role": "assistant", "content": opener})
@@ -157,10 +160,13 @@ async def run_simulation(
     estimated_seconds = len(opener.split()) / 2.5
     end_reason = "turn_limit"
     while turns < max_turns and estimated_seconds < duration_seconds:
-        seller_response = await asyncio.wait_for(client.messages.create(
-            model=model, max_tokens=150, system=seller_system, messages=seller_messages,
-        ), timeout=30)
-        seller_text = seller_response.content[0].text.strip()
+        if forced:
+            seller_text = forced.pop(0)
+        else:
+            seller_response = await asyncio.wait_for(client.messages.create(
+                model=model, max_tokens=150, system=seller_system, messages=seller_messages,
+            ), timeout=30)
+            seller_text = seller_response.content[0].text.strip()
         full_transcript.append(f"SELLER: {seller_text}")
         estimated_seconds += len(seller_text.split()) / 2.5 + 1
         sophia_messages.append({"role": "user", "content": seller_text})

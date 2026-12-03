@@ -7,6 +7,8 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from backend.voice.outcomes import CALL_OUTCOMES, derive_call_outcome
+
 from loguru import logger
 
 from pipecat.adapters.schemas.function_schema import FunctionSchema
@@ -842,6 +844,7 @@ async def _handle_call_end(
                 transcript=transcript,
                 disposition=disposition,
                 call_context=call_context,
+                outcome=derive_call_outcome(call_ctx),
             )
 
             await asyncio.gather(
@@ -909,6 +912,7 @@ async def _persist_call_result(
     transcript: str,
     disposition: str | None,
     call_context: dict | None = None,
+    outcome: str | None = None,
 ) -> str | None:
     direction = "outbound" if (call_context or {}).get("is_outbound") else "inbound"
 
@@ -921,6 +925,8 @@ async def _persist_call_result(
         "call_disposition": disposition,
         "created_at": datetime.now(UTC).isoformat(),
     }
+    if outcome in CALL_OUTCOMES:
+        call_data["call_outcome"] = outcome
 
     call_id_db = await asyncio.to_thread(insert_call, call_data)
     if not call_id_db:
