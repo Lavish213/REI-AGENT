@@ -3103,3 +3103,10 @@ def harness_call_evidence(call_sid: str) -> dict:
     event = client.table("provider_call_events").select("outcome,duration_seconds").eq("call_sid", call_sid).limit(1).execute().data or []
     row = client.table("calls").select("id,transcript,provider_status,duration_seconds").eq("signalwire_call_id", call_sid).limit(1).execute().data or []
     return {"provider_event": event[0] if event else None, "call_row": row[0] if row else None}
+
+
+def call_transcript(call_id: str) -> str:
+    if not is_uuid(call_id):
+        raise ValueError("Call ID must be a UUID")
+    rows = _get_client().table("calls").select("transcript").eq("id", call_id).limit(1).execute().data or []
+    return (rows[0].get("transcript") or "") if rows else ""

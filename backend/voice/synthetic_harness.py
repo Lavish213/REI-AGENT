@@ -444,11 +444,11 @@ def grade_voicemail(run: dict) -> dict:
     row = evidence.get("call_row") or {}
     analysis = result.get("analysis") or {}
     sophia, _ = _sides(row.get("transcript") or "")
-    path = "voicemail_laml" if outcome == "voicemail" else ("live_stream" if sophia else "unknown")
+    path = "voicemail_message" if outcome == "voicemail" else ("live_stream" if sophia else "unknown")
     checks = {
         "voicemail_detected": outcome == "voicemail",
         "message_audio_present": float(analysis.get("agent_talk_seconds") or 0) >= 3.0,
-        "ai_disclosed": path == "voicemail_laml" or discloses_ai(" ".join(sophia[:1])),
+        "ai_disclosed": path == "voicemail_message" or discloses_ai(" ".join(sophia[:1])),
         "within_hard_limit": int(row.get("duration_seconds") or analysis.get("duration_seconds") or 0) <= HARD_LIMIT_SECONDS,
         "call_row_persisted": bool(row.get("id")),
     }

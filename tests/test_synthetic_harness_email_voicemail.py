@@ -139,7 +139,7 @@ def _graded(monkeypatch, outcome, transcript="", talk=8.0, duration=40):
 
 def test_voicemail_grade_passes_on_detected_voicemail_with_audio(monkeypatch):
     grade = _graded(monkeypatch, "voicemail")
-    assert grade["passed"] is True and grade["path"] == "voicemail_laml"
+    assert grade["passed"] is True and grade["path"] == "voicemail_message"
 
 
 def test_voicemail_grade_reports_live_stream_into_mailbox(monkeypatch):
