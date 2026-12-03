@@ -1,4 +1,5 @@
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 import pytz
@@ -87,8 +88,19 @@ def _is_in_hours() -> bool:
     return start <= now_pt.hour < end
 
 
+HARNESS_EMAIL_RECIPIENT: ContextVar[str] = ContextVar("harness_email_recipient", default="")
+
+
+def _outbound_email_allowed(to: str) -> bool:
+    if os.environ.get("OUTBOUND_ENABLED", "false").lower() == "true":
+        return True
+    from backend.voice.synthetic_harness import harness_enabled
+    recipient = HARNESS_EMAIL_RECIPIENT.get()
+    return harness_enabled() and bool(recipient) and recipient == (to or "").strip().lower()
+
+
 def send_email(to: str, subject: str, body: str, lead_id: str = "") -> bool:
-    if os.environ.get("OUTBOUND_ENABLED", "false").lower() != "true":
+    if not _outbound_email_allowed(to):
         return False
     from backend.lib import db
     try:
