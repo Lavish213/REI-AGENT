@@ -3073,3 +3073,21 @@ def get_synthetic_harness_run(run_id: str) -> dict | None:
         return None
     row = _get_client().rpc("get_synthetic_harness_run", {"p_id": run_id}).execute().data
     return row if isinstance(row, dict) and row.get("id") else None
+
+
+def synthetic_inbound_calls_since(since_iso: str) -> list[dict]:
+    return _get_client().table("calls").select("id,signalwire_call_id,transcript,provider_status,duration_seconds,created_at").eq("direction", "inbound").gte("created_at", since_iso).order("created_at").limit(50).execute().data or []
+
+
+def synthetic_call_markers_since(since_iso: str) -> dict:
+    rows = _get_client().table("synthetic_harness_runs").select("id,result").eq("kind", "call").gte("created_at", since_iso).limit(200).execute().data or []
+    return {row["id"]: (row.get("result") or {}).get("markers") or [] for row in rows}
+
+
+def suppression_recorded_since(since_iso: str, call_sid: str | None = None, contact_point: str | None = None) -> bool:
+    query = _get_client().table("suppression_events").select("id").gte("occurred_at", since_iso)
+    if call_sid:
+        query = query.eq("call_sid", call_sid)
+    if contact_point:
+        query = query.eq("contact_point", contact_point)
+    return bool(query.limit(1).execute().data)
