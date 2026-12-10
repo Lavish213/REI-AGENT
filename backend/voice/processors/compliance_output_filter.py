@@ -1,23 +1,18 @@
 from __future__ import annotations
-import re
 import asyncio
 from loguru import logger
 from pipecat.frames.frames import Frame, LLMTextFrame, TextFrame, TTSSpeakFrame, TTSTextFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-_SEVERITY_EXACT = "exact_block"
-_SEVERITY_WARN = "soft_warn"
-_SEVERITY_REVIEW = "operator_review"
-
-_PHRASE_RULES = [
-    (re.compile(r"\bsubject[- ]to\b|\btake over.*(?:mortgage|loan|payments)\b|\bassume.*(?:the )?(?:mortgage|loan)\b", re.I), _SEVERITY_EXACT, "Let me have Alanzo follow up on the creative finance options."),
-    (re.compile(r"\bnovation\b|\bnovat\b", re.I), _SEVERITY_EXACT, "Let me have Alanzo follow up on that structure."),
-    (re.compile(r"\bwrap\b.*\bmortgage\b|\bwrap mortgage\b", re.I), _SEVERITY_REVIEW, None),
-    (re.compile(r"\bseller financ\b|\bowner financ\b", re.I), _SEVERITY_WARN, None),
-    (re.compile(r"\blease option\b|\brent to own\b", re.I), _SEVERITY_WARN, None),
-]
-
-_SAFE_DEFLECT = "Let me have Alanzo follow up with you on that one."
+from backend.voice.text_guard import (
+    PHRASE_RULES as _PHRASE_RULES,
+    SAFE_DEFLECT as _SAFE_DEFLECT,
+    SEVERITY_EXACT as _SEVERITY_EXACT,
+    SEVERITY_REVIEW as _SEVERITY_REVIEW,
+    SEVERITY_WARN as _SEVERITY_WARN,
+    KILL_SWITCH_REPLACEMENT as _KILL_SWITCH_REPLACEMENT,
+    WARN_INSTRUCTION as _WARN_INSTRUCTION,
+)
 
 
 class ComplianceOutputFilter(FrameProcessor):
@@ -35,7 +30,7 @@ class ComplianceOutputFilter(FrameProcessor):
                 return
 
             if self._ctx and getattr(self._ctx, "kill_switch_active", False):
-                replacement = "I want to make sure we get you the right information. Let me have someone from our team follow up with you directly."
+                replacement = _KILL_SWITCH_REPLACEMENT
                 await self.push_frame(TextFrame(text=replacement), direction)
                 logger.warning("compliance_output_filter kill_switch_blocked text_preview={!r}", text[:60])
                 return
@@ -62,7 +57,7 @@ class ComplianceOutputFilter(FrameProcessor):
                         return
                     elif severity == _SEVERITY_WARN:
                         if self._ctx:
-                            self._ctx.runtime_instruction = "[Watch: possible creative finance term used. Deflect to Alanzo if seller asks follow-up.]"
+                            self._ctx.runtime_instruction = _WARN_INSTRUCTION
                     elif severity == _SEVERITY_REVIEW:
                         pass
 

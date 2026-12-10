@@ -65,7 +65,7 @@ SEQUENCES: dict[str, list[tuple[int, str]]] = {
         (7, "{first_name} \u2014 Sophia. Got a deal in {city}. Interested? I'll send details."),
     ],
     "call_followup": [
-        (0, "Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. Feel free to text me anytime!"),
+        (0, "Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. If you text back it goes straight to our team."),
     ],
     "seller_es": [
         (0, "Oye \u2014 \u00bferes el due\u00f1o de {address}? - Sophia"),
@@ -147,7 +147,7 @@ def _personalize_sms(template: str, lead: dict, prop: dict) -> str:
         if hot_topics:
             context_parts.append(f"Key concerns: {hot_topics[:80]}")
         if price_floor:
-            context_parts.append(f"Price mentioned: ${int(price_floor):,}")
+            context_parts.append(f"Price mentioned: ${int(price_floor) // 100:,}")
         if next_action:
             context_parts.append(f"Next step: {next_action[:80]}")
 
@@ -247,6 +247,12 @@ def _process_lead(lead: dict) -> None:
     else:
         body = _render(template, lead, prop)
 
+    if is_first_message and "automat" not in body.lower():
+        if sequence_name.endswith("_es"):
+            body = body + " Sophia es una asistente automatizada."
+        else:
+            body = body + " Sophia is an automated assistant."
+
     if is_first_message and "reply stop" not in body.lower():
         body = body + " Reply STOP to opt out"
 
@@ -321,7 +327,30 @@ def handle_inbound_reply(from_phone: str, body: str, message_sid: str) -> str:
     score = prop.get("distress_score", 0)
     current_day = lead.get("drip_day", -1)
     sequence_name = lead.get("drip_sequence", "seller")
-    is_spanish = "es" in sequence_name
+    is_spanish = sequence_name.endswith("_es")
+
+    from backend.alerts.sms_conversation import compose_reply, conversation_enabled
+
+    if conversation_enabled():
+        conversational = compose_reply(lead, body_stripped)
+        if conversational:
+            pause_lead_drip(lead_id)
+            from backend.lib.db import pause_lead_email
+            pause_lead_email(lead_id)
+            append_drip_reply(lead_id, {
+                "body": body_stripped,
+                "received_at": datetime.now(timezone.utc).isoformat(),
+                "type": "conversation",
+            })
+            send_drip_sms(to=from_phone, body=conversational, lead_id=lead_id)
+            send_alert_to_owner(
+                f"\U0001f4ac REPLY from {first_name} re {address}:\n"
+                f"'{body_stripped}'\n"
+                f"Sophia answered: '{conversational}'\n"
+                f"Call them: {from_phone}"
+            )
+            logger.info("sms_conversed lead_id={} phone={}", lead_id, from_phone)
+            return "conversed"
 
     if any(kw in body_lower for kw in HOT_KEYWORDS):
         pause_lead_drip(lead_id)
@@ -383,7 +412,7 @@ def send_appointment_reminder(lead_id: str, phone: str, first_name: str, address
 
 
 def send_post_call_sms(lead_id: str, phone: str, first_name: str, address: str) -> bool:
-    body = f"Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. Feel free to text me anytime!"
+    body = f"Hey {first_name}! Sophia here \u2014 great chatting with you about {address}. I'll follow up with more info shortly. If you text back it goes straight to our team."
     return send_drip_sms(to=phone, body=body, lead_id=lead_id)
 
 

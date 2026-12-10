@@ -8,6 +8,26 @@ from supabase import create_client, Client, ClientOptions
 
 TABLES = frozenset({'leads', 'properties', 'calls', 'contacts', 'comps', 'offers', 'sms_messages', 'email_sends', 'email_events', 'followups', 'campaigns', 'deal_blast_sends', 'phone_pool_health', 'dnc_list', 'cash_buyers', 'intel_packets', 'packet_events', 'decision_records', 'bob_feedback_events', 'transcript_chunks', 'call_events', 'approval_requests', 'operator_queries', 'tool_gate_log', 'workflows', 'traces', 'eval_runs', 'latency_benchmarks', 'compliance_log', 'suppression_events', 'source_candidates', 'email_suppressions', 'email_reply_events', 'provider_delivery_messages', 'provider_delivery_events'})
 
+_OUTBOUND_QUEUE_LIMIT_DEFAULT = 500
+
+
+def _outbound_queue_limit() -> int:
+    raw = os.environ.get("OUTBOUND_QUEUE_LIMIT", "").strip()
+    if not raw:
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    try:
+        parsed = int(raw)
+    except ValueError:
+        logger.warning("outbound_queue_limit_invalid using_default={}", _OUTBOUND_QUEUE_LIMIT_DEFAULT)
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    if parsed < 1:
+        logger.warning("outbound_queue_limit_out_of_range using_default={}", _OUTBOUND_QUEUE_LIMIT_DEFAULT)
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    return parsed
+
+
+_OUTBOUND_QUEUE_LIMIT = _outbound_queue_limit()
+
 
 class ScopedQuery:
     def __init__(self, raw, table, tenant):
@@ -393,6 +413,10 @@ def get_leads_for_outbound(min_score: int = 50) -> list[dict]:
         .eq("callable", True)
         .eq("dnc_blocked", False)
         .or_(f"last_called_at.lte.{cutoff},last_called_at.is.null")
+        .order("priority_callback", desc=True)
+        .order("escalated", desc=True)
+        .order("composite_score", desc=True)
+        .limit(_OUTBOUND_QUEUE_LIMIT)
         .execute()
     )
     results = [
@@ -402,8 +426,18 @@ def get_leads_for_outbound(min_score: int = 50) -> list[dict]:
         and (r.get("properties") or {}).get("callable_phones")
     ]
     results.sort(
-        key=lambda r: r.get("composite_score") or (r.get("properties") or {}).get("distress_score", 0),
+        key=lambda r: (
+            1 if r.get("priority_callback") else 0,
+            1 if r.get("escalated") else 0,
+            r.get("composite_score") or (r.get("properties") or {}).get("distress_score", 0),
+        ),
         reverse=True,
+    )
+    logger.info(
+        "outbound_queue total={} priority_callback={} escalated={}",
+        len(results),
+        sum(1 for r in results if r.get("priority_callback")),
+        sum(1 for r in results if r.get("escalated")),
     )
     return results
 
@@ -1747,6 +1781,26 @@ def bob_integration_health():
     return response.data
 
 
+_OPPORTUNITY_DEAL_LIMIT = 25
+_OPPORTUNITY_REQUIRED = ("graded_leads", "blocked_leads", "economics_unknown_leads", "by_readiness", "by_grade", "by_evidence_confidence", "by_lockout_class", "deals", "authority")
+
+
+def bob_opportunity_overview(limit: int = _OPPORTUNITY_DEAL_LIMIT) -> dict:
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise TypeError("Opportunity deal limit must be an integer")
+    if not 1 <= limit <= 100:
+        raise ValueError("Opportunity deal limit must be between 1 and 100")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    response = _get_client().rpc("bob_opportunity_overview", {"p_tenant_id": tenant, "p_limit": limit}).execute()
+    data = response.data
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or any(key not in data for key in _OPPORTUNITY_REQUIRED) or not isinstance(data["deals"], list) or not isinstance(data["authority"], dict):
+        raise RuntimeError("Bob opportunity contract missing or incompatible")
+    if data["authority"].get("quote_authorized") is not False or data["authority"].get("offer_authorized") is not False:
+        raise RuntimeError("Bob opportunity overview must not carry quote or offer authority")
+    logger.info("bob_opportunity_overview graded={} deals={}", data["graded_leads"], len(data["deals"]))
+    return data
+
+
 def accept_bob_brief_event(event_id, payload):
     response = _get_client().rpc("bob_accept_brief_event", {"p_tenant_id": os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001"), "p_event_id": event_id, "p_payload": payload}).execute()
     return response.data is True
@@ -2328,6 +2382,29 @@ def stage_inbound_email(payload):
 
 def email_reply_is_stop(text):
     return isinstance(text, str) and text.strip().lower() in {"stop", "unsubscribe", "remove me", "do not contact me"}
+
+
+def suppress_lead_from_email_stop(thread_token):
+    if not isinstance(thread_token, str) or not 0 < len(thread_token) <= 48:
+        raise ValueError("Bounded thread token required")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    with _workflow_journal() as connection:
+        thread = connection.execute("SELECT lead_id FROM email_threads WHERE tenant=? AND token=?", (tenant, thread_token)).fetchone()
+    if thread is None:
+        raise ValueError("Verified thread binding required")
+    lead_id = thread["lead_id"]
+    try_write("email_stop_lead", mark_lead_opted_out, lead_id)
+    lead = get_lead_with_property(lead_id)
+    phone = ((lead or {}).get("owner_phone") or "").strip()
+    if not phone:
+        logger.info("email_stop_no_phone lead_id={}", lead_id)
+        return {"lead_id": lead_id, "phone_suppressed": False}
+    staged = stage_contact_suppression(tenant, phone, lead_id=lead_id, method="email_stop")
+    try_write("email_stop_dnc", add_to_dnc, tenant, phone, "email_stop")
+    if not staged and not phone_is_do_not_call(phone):
+        raise RuntimeError("Email STOP suppression was not acknowledged")
+    logger.info("email_stop_suppressed lead_id={} staged={}", lead_id, staged)
+    return {"lead_id": lead_id, "phone_suppressed": True}
 
 
 def local_lead_reply_hold(lead_id):
