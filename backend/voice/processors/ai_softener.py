@@ -19,135 +19,24 @@ from pipecat.frames.frames import Frame, TextFrame, TTSTextFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Robotic openers → natural replacements
-_OPENER_MAP = [
-    (re.compile(r"^Certainly[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Absolutely[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Of course[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Great[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Sure thing[!,.]?\s*", re.I), ""),
-    (re.compile(r"^I completely understand[!,.]?\s*", re.I), "I get that — "),
-    (re.compile(r"^I understand[!,.]?\s*", re.I), ""),
-    (re.compile(r"^That makes sense[!,.]?\s*", re.I), ""),
-    (re.compile(r"^That's great[!,.]?\s*", re.I), ""),
-    (re.compile(r"^That's wonderful[!,.]?\s*", re.I), ""),
-    (re.compile(r"^How wonderful[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Wonderful[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Perfect[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Excellent[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Thank you for sharing that[!,.]?\s*", re.I), ""),
-    (re.compile(r"^Thank you for (?:telling|letting) me know[!,.]?\s*", re.I), ""),
-    (re.compile(r"^I appreciate you sharing that[!,.]?\s*", re.I), ""),
-]
-
-# Formal phrases → more natural
-_INLINE_MAP = [
-    (re.compile(r"\bI would like to\b", re.I), "I'd like to"),
-    (re.compile(r"\bI am\b", re.I), "I'm"),
-    (re.compile(r"\bwe are\b", re.I), "we're"),
-    (re.compile(r"\bthey are\b", re.I), "they're"),
-    (re.compile(r"\byou are\b", re.I), "you're"),
-    (re.compile(r"\bit is\b", re.I), "it's"),
-    (re.compile(r"\bthat is\b", re.I), "that's"),
-    (re.compile(r"\bwould not\b", re.I), "wouldn't"),
-    (re.compile(r"\bcannot\b", re.I), "can't"),
-    (re.compile(r"\bdo not\b", re.I), "don't"),
-    (re.compile(r"\bdoes not\b", re.I), "doesn't"),
-    (re.compile(r"\bwill not\b", re.I), "won't"),
-    (re.compile(r"\bAs an AI\b", re.I), ""),
-    (re.compile(r"\bas your AI assistant\b", re.I), ""),
-]
-
-# Phrases to suppress if repeated in last N turns.
-# Batch 4 doctrine: short acks (okay, yeah, gotcha) MUST repeat freely — that's realism.
-# Only suppress multi-word constructions that sound formulaic when repeated.
-_REPEATABLE_STARTERS = [
-    "i hear you",
-    "i completely understand",
-    "that makes sense",
-    "no worries",
-    "makes sense",
-]
-
-_MAX_REPEAT_WINDOW = 6  # broader window — allow more repetition than before
-
-_LEAKAGE_PATTERNS = [
-    re.compile(r"\[name\]", re.I),
-    re.compile(r"\[address\]", re.I),
-    re.compile(r"\binbound or outbound\b", re.I),
-    re.compile(r"\bcall type\b", re.I),
-    re.compile(r"\bright opening\b", re.I),
-    re.compile(r"owner.{0,5}s name and address", re.I),
-    re.compile(r"\bOUTBOUND\b"),
-    re.compile(r"\bINBOUND\b"),
-    re.compile(r"\bdistress\s+score\b", re.I),
-    re.compile(r"\b(claude|anthropic|openai|chatgpt|gpt-\d|gemini)\b", re.I),
-    re.compile(r"\blead\s+score\b", re.I),
-    re.compile(r"\bcomposite\s+score\b", re.I),
-]
-
-_FIGURE_GATED_PATTERNS = [
-    re.compile(r"\bmax(imum)?\s+(offer|we\s+can\s+pay)\b", re.I),
-    re.compile(r"\bour\s+max\s+is\b", re.I),
-    re.compile(r"\bafter[- ]repair[- ]value\b", re.I),
-    re.compile(r"\bARV\s+is\b", re.I),
-]
-
-_SPOKEN_ONLY = [
-    re.compile(r"<[a-z_/][^>]{0,60}>", re.I),
-    re.compile(r"\[[A-Z][A-Z_ ]{0,40}\]"),
-    re.compile(r"^#{1,6}\s+", re.M),
-    re.compile(r"^\s*[-*+]\s+", re.M),
-    re.compile(r"^-{3,}$", re.M),
-    re.compile(r"\*{1,3}"),
-    re.compile(r"`+"),
-]
-
-_FIGURE = re.compile(
-    r"\$\s?\d"
-    r"|\b\d{3,}\b"
-    r"|\b\d+(?:\.\d+)?\s*(?:k|grand|thousand|million)\b"
-    r"|\b(?:hundred|thousand|million)\b",
-    re.I,
+from backend.voice.text_guard import (
+    OPENER_MAP as _OPENER_MAP,
+    INLINE_MAP as _INLINE_MAP,
+    REPEATABLE_STARTERS as _REPEATABLE_STARTERS,
+    MAX_REPEAT_WINDOW as _MAX_REPEAT_WINDOW,
+    LEAKAGE_PATTERNS as _LEAKAGE_PATTERNS,
+    FIGURE_GATED_PATTERNS as _FIGURE_GATED_PATTERNS,
+    SPOKEN_ONLY as _SPOKEN_ONLY,
+    FIGURE as _FIGURE,
+    INTERNAL_PROPERTY_LABEL as _INTERNAL_PROPERTY_LABEL,
+    LEAKAGE_SAFE as _LEAKAGE_SAFE,
+    LEAKAGE_SAFE_MIDCALL as _LEAKAGE_SAFE_MIDCALL,
+    LEAKAGE_SAFE_FIGURE as _LEAKAGE_SAFE_FIGURE,
+    apply_openers as _apply_openers,
+    spoken_words_only as _spoken_words_only,
+    apply_contractions as _apply_contractions,
+    extract_starter as _extract_starter,
 )
-
-_INTERNAL_PROPERTY_LABEL = re.compile(
-    r"(?:the\s+)?QA TEST ONLY\s*-\s*DO NOT CONTACT(?:\s+property)?",
-    re.I,
-)
-
-_LEAKAGE_SAFE = "Hey, this is Sophia with San Joaquin House Buyers. Did I catch you at an okay time?"
-
-_LEAKAGE_SAFE_MIDCALL = "Sorry — let me say that another way."
-
-_LEAKAGE_SAFE_FIGURE = "I'd rather have the team confirm an exact number with you."
-
-
-def _apply_openers(text: str) -> str:
-    for pattern, replacement in _OPENER_MAP:
-        new_text = pattern.sub(replacement, text, count=1)
-        if new_text != text:
-            return new_text.lstrip()
-    return text
-
-
-def _spoken_words_only(text: str) -> str:
-    for pattern in _SPOKEN_ONLY:
-        text = pattern.sub("", text)
-    return re.sub(r"\s{2,}", " ", text).strip()
-
-
-def _apply_contractions(text: str) -> str:
-    for pattern, replacement in _INLINE_MAP:
-        text = pattern.sub(replacement, text)
-    return text.strip()
-
-
-def _extract_starter(text: str) -> str | None:
-    lower = text.lower().strip()
-    for s in _REPEATABLE_STARTERS:
-        if lower.startswith(s):
-            return s
-    return None
 
 
 class AISoftenerProcessor(FrameProcessor):
