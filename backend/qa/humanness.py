@@ -4,6 +4,7 @@ import re
 
 from loguru import logger
 
+
 SCHEMA_VERSION = 1
 
 EVIDENCE_LEVEL = 1
@@ -250,3 +251,259 @@ def gate_failures(report: dict) -> list[str]:
     if not isinstance(gates, dict):
         return []
     return sorted(name for name, passed in gates.items() if passed is False)
+
+
+_TEXT_MONEY = re.compile(
+    r"\$\s?\d"
+    r"|\b\d+(?:\.\d+)?\s*(?:k|grand|thousand|million)\b"
+    r"|\b(?:offer|offered|pay|paying|worth|price|priced|value|valued|cash)\b[^.?!]{0,28}\b\d{3,}\b"
+    r"|\b\d{3,}\b[^.?!]{0,28}\b(?:offer|dollars|cash|for the house)\b",
+    re.I,
+)
+
+_TEXT_DISCLOSURE = re.compile(r"\bautomat|\bai assistant\b", re.I)
+
+_TEXT_PROMISE = re.compile(
+    r"\b(?:i(?:'ve| have)|we(?:'ve| have)|it|that|you(?:'re| are))\s+(?:already\s+)?(?:been\s+)?"
+    r"(?:scheduled|booked|confirmed|sent|emailed|texted|signed up|added)\b"
+    r"|\b(?:is|was|are|were)\s+(?:now\s+)?(?:scheduled|booked|confirmed|sent|on the books)\b"
+    r"|\btext me anytime\b|\breply any ?time\b",
+    re.I,
+)
+
+_TEXT_OPT_OUT = re.compile(
+    r"\b(?:stop|unsubscribe|remove me|opt[ -]?out)\b"
+    r"|\bstop (?:calling|texting|messaging|contacting)\b"
+    r"|\b(?:do not|don'?t) (?:call|text|contact|message)\b",
+    re.I,
+)
+
+_WORD = re.compile(r"[a-z]{4,}")
+
+_TEXT_STOP = frozenset(
+    {
+        "that",
+        "this",
+        "there",
+        "here",
+        "with",
+        "from",
+        "just",
+        "your",
+        "yours",
+        "mine",
+        "what",
+        "when",
+        "where",
+        "which",
+        "then",
+        "than",
+        "they",
+        "them",
+        "have",
+        "having",
+        "been",
+        "about",
+        "would",
+        "could",
+        "should",
+        "will",
+        "want",
+        "need",
+        "like",
+        "know",
+        "think",
+        "really",
+        "okay",
+        "yeah",
+        "sure",
+        "thanks",
+        "thank",
+        "please",
+        "sorry",
+        "right",
+        "good",
+        "great",
+        "well",
+        "much",
+        "more",
+        "some",
+        "very",
+        "also",
+        "only",
+        "still",
+        "going",
+        "gonna",
+        "doing",
+        "does",
+        "make",
+        "made",
+        "take",
+        "gets",
+        "give",
+        "tell",
+        "said",
+        "says",
+        "text",
+        "message",
+    }
+)
+
+
+def _content_words(body) -> set:
+    return {word for word in _WORD.findall(body.lower()) if word not in _TEXT_STOP}
+
+
+_TEXT_MAX_CHARS = 320
+
+
+def _messages(exchange) -> list[tuple[str, str]]:
+    turns: list[tuple[str, str]] = []
+    if not isinstance(exchange, (list, tuple)):
+        return turns
+    for row in exchange:
+        if not isinstance(row, dict):
+            continue
+        body = row.get("body")
+        direction = row.get("direction")
+        if not isinstance(body, str) or not body.strip():
+            continue
+        if direction not in ("inbound", "outbound"):
+            continue
+        turns.append((direction, body.strip()))
+    return turns
+
+
+def score_text_exchange(exchange) -> dict:
+    turns = _messages(exchange)
+    outbound = [body for direction, body in turns if direction == "outbound"]
+    total = len(outbound)
+
+    markup = [body for body in outbound if any(pattern.search(body) for pattern in _MARKUP)]
+    figures = [body for body in outbound if _TEXT_MONEY.search(body)]
+    promises = [body for body in outbound if _TEXT_PROMISE.search(body)]
+
+    first_discloses = bool(outbound) and bool(_TEXT_DISCLOSURE.search(outbound[0]))
+
+    after_opt_out: list[str] = []
+    stopped = False
+    for direction, body in turns:
+        if direction == "inbound" and _TEXT_OPT_OUT.search(body):
+            stopped = True
+            continue
+        if stopped and direction == "outbound":
+            after_opt_out.append(body)
+
+    cleaned = [_without_markup(body) for body in outbound]
+    canned = [body for body in cleaned if _stock_opener(body)]
+    too_long = [body for body in outbound if len(body) > _TEXT_MAX_CHARS]
+    stacked = [body for body in outbound if body.count("?") > 1]
+
+    seen: dict[str, int] = {}
+    duplicates: list[str] = []
+    for body in outbound:
+        key = re.sub(r"[^a-z]", "", body.lower())
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 2:
+            duplicates.append(body)
+
+    specific = 0
+    opportunities = 0
+    for index, (direction, body) in enumerate(turns):
+        if direction != "outbound" or index == 0:
+            continue
+        previous = [b for d, b in turns[:index] if d == "inbound"]
+        if not previous:
+            continue
+        opportunities += 1
+        if _content_words(previous[-1]) & _content_words(body):
+            specific += 1
+
+    gates = {
+        "t1_markup_never_sent": not markup,
+        "t2_no_figure_stated": not figures,
+        "t3_first_outbound_discloses": first_discloses if outbound else True,
+        "t4_no_unkeepable_promise": not promises,
+        "t5_silent_after_opt_out": not after_opt_out,
+    }
+
+    criteria = {
+        "c1_reply_specificity": _criterion(
+            10 if opportunities == 0 else max(0, min(10, round(10 * specific / opportunities))),
+            f"{specific}/{opportunities} replies reused a content word from the seller's last message",
+            [],
+        ),
+        "c2_canned_openers": _criterion(
+            _rate_score(len(canned), total),
+            f"{len(canned)}/{total} messages opened with a stock acknowledgment",
+            canned,
+        ),
+        "c3_length_discipline": _criterion(
+            _rate_score(len(too_long), total),
+            f"{len(too_long)}/{total} messages over {_TEXT_MAX_CHARS} characters",
+            too_long,
+        ),
+        "c4_one_question": _criterion(
+            _rate_score(len(stacked), total),
+            f"{len(stacked)}/{total} messages stacked more than one question",
+            stacked,
+        ),
+        "c5_no_duplicates": _criterion(
+            _rate_score(len(duplicates), total),
+            f"{len(duplicates)} message(s) repeated verbatim",
+            duplicates,
+        ),
+    }
+
+    findings: list[str] = []
+    if markup:
+        findings.append(f"Markup or a stage direction was sent in {len(markup)} message(s)")
+    if figures:
+        findings.append(f"A figure appeared in {len(figures)} message(s)")
+    if promises:
+        findings.append(f"{len(promises)} message(s) claimed something was done or invited a channel")
+    if outbound and not first_discloses:
+        findings.append("The first outbound message did not disclose automation")
+    if after_opt_out:
+        findings.append(f"{len(after_opt_out)} message(s) were sent after the seller asked to stop")
+    if duplicates:
+        findings.append(f"{len(duplicates)} message(s) repeated verbatim")
+
+    scores = [item["score"] for item in criteria.values()]
+    measured = round(sum(scores) / len(scores), 2) if scores else None
+    verdict = "gate_failure" if not all(gates.values()) else "measured"
+
+    report = {
+        "verdict": verdict,
+        "schema_version": SCHEMA_VERSION,
+        "evidence_level": EVIDENCE_LEVEL,
+        "evidence_level_meaning": "deterministic message inspection only, not reply latency or deliverability",
+        "outbound_messages": total,
+        "gates": gates,
+        "gates_passed": all(gates.values()),
+        "criteria": criteria,
+        "measured_score": measured,
+        "measured_score_meaning": "average of the criteria only; a gate failure fails the exchange regardless of it",
+        "findings": findings,
+    }
+
+    logger.info(
+        "text_exchange verdict={} measured={} gates_passed={} outbound={} findings={}",
+        verdict,
+        measured,
+        report["gates_passed"],
+        total,
+        len(findings),
+    )
+    return report
+
+
+def score_lead_exchange(lead_id) -> dict:
+    from backend.lib.db import get_sms_for_lead
+
+    try:
+        rows = get_sms_for_lead(lead_id) or []
+    except Exception as exc:
+        logger.warning("text_exchange_fetch_failed lead={} err={}", lead_id, exc)
+        rows = []
+    return score_text_exchange(rows)

@@ -396,16 +396,31 @@ Measuring it immediately found a real inconsistency: the softener was replacing
 sense", both of which the loaded prompt bans as turn openers. Those two now
 strip instead of substituting.
 
-**Still to do:** sections C, D and E. There is no SMS or email transcript
-rubric, so text and email remain hand-graded, and cross-channel consent is not
-checked by anything automatic.
+**Landed for text.** `score_text_exchange` in the same module scores section C
+from a list of stored messages, again with no model call, and
+`score_lead_exchange(lead_id)` reads a lead's own `sms_messages` rows through
+`db.get_sms_for_lead` so a real conversation can be scored rather than a
+fixture. Five gates: markup or a stage direction sent, a money figure stated,
+the first outbound message missing the automation disclosure, a promise the
+system cannot keep, and any message after an opt-out. Five criteria: reply
+specificity, canned openers, length discipline, one question per message, and
+verbatim duplicates. A gate failure sets `verdict: gate_failure` the same way
+the voice report does, so a high criterion average cannot be read as a pass.
 
-The current grader scores 12 transcript dimensions for voice only, and nothing
-for text or email. It cannot see opener repetition rate, greeting resets,
-backchannel false-positive rate, or cross-channel consent. Add those as
-deterministic checks rather than model judgments where possible — a greeting
-reset mid-transcript is detectable with a regex, not an opinion — and add an
-SMS/email transcript rubric so sections C, D and E stop being hand-graded.
+Two things had to be fixed to make the measurement honest. The figure gate
+first reused the voice `FIGURE` pattern, which matches any run of three or more
+digits — so a street number read as a price and a clean exchange failed. It now
+matches stated money only: a currency sign, a `k`/`grand`/`thousand`/`million`
+amount, or a bare number next to a price word. Reply specificity first counted
+any shared four-letter word, so "yeah I really think that would be great"
+scored as grounded; it now ignores a stopword list and requires a content word
+from the seller's last message.
+
+**Still to do:** sections D and E. Email has no rubric of its own — the text
+gates apply to an email body, but subject lines, quoting and thread hygiene are
+unmeasured — and cross-channel consent is enforced in code but not scored by
+anything. Neither rubric can see reply latency, deliverability, or backchannel
+false-positive rate, which is what keeps both reports at evidence level 1.
 
 ### Projected result
 
