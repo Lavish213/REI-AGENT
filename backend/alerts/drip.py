@@ -147,7 +147,7 @@ def _personalize_sms(template: str, lead: dict, prop: dict) -> str:
         if hot_topics:
             context_parts.append(f"Key concerns: {hot_topics[:80]}")
         if price_floor:
-            context_parts.append(f"Price mentioned: ${int(price_floor):,}")
+            context_parts.append(f"Price mentioned: ${int(price_floor) // 100:,}")
         if next_action:
             context_parts.append(f"Next step: {next_action[:80]}")
 

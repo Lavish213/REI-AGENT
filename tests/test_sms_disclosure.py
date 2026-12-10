@@ -105,3 +105,49 @@ class TestLanguageIsChosenPrecisely:
         body = captured.get('body', '')
         assert ('Sophia' in body) is True
         assert ('Compramos as-is' in body) is spanish
+
+
+class TestMoneyIsRenderedInDollarsNotCents:
+    def captured_prompt(self, monkeypatch, lead, prop=None):
+        import sys, types
+        captured = {}
+
+        class Msgs:
+            @staticmethod
+            def create(**kw):
+                captured.update(kw)
+                raise RuntimeError('prompt captured')
+
+        monkeypatch.setenv('ANTHROPIC_API_KEY', 'test-only')
+        monkeypatch.setitem(sys.modules, 'anthropic', types.SimpleNamespace(Anthropic=lambda **kw: types.SimpleNamespace(messages=Msgs)))
+        drip._personalize_sms('Hey {first_name}', lead, prop or {'address': '123 Test St', 'city': 'Stockton'})
+        return captured['messages'][0]['content']
+
+    def test_a_cents_price_floor_is_shown_as_dollars(self, monkeypatch):
+        prompt = self.captured_prompt(monkeypatch, {'id': 'l1', 'price_floor': 31000000})
+        assert 'Price mentioned: $310,000' in prompt
+        assert '$31,000,000' not in prompt
+
+    @pytest.mark.parametrize('cents,dollars', [
+        (31000000, '$310,000'), (9500000, '$95,000'), (100, '$1'), (12345678, '$123,456'),
+    ])
+    def test_the_conversion_holds_across_values(self, monkeypatch, cents, dollars):
+        prompt = self.captured_prompt(monkeypatch, {'id': 'l1', 'price_floor': cents})
+        assert 'Price mentioned: ' + dollars in prompt
+
+    def test_the_owner_loop_also_converts(self, monkeypatch):
+        import sys, types
+        from backend.alerts import sophia_loop
+        captured = {}
+
+        class Msgs:
+            @staticmethod
+            def create(**kw):
+                captured.update(kw)
+                raise RuntimeError('prompt captured')
+
+        monkeypatch.setenv('ANTHROPIC_API_KEY', 'test-only')
+        monkeypatch.setitem(sys.modules, 'anthropic', types.SimpleNamespace(Anthropic=lambda **kw: types.SimpleNamespace(messages=Msgs)))
+        source = open('backend/alerts/sophia_loop.py').read()
+        assert 'int(price_floor) // 100' in source
+        assert 'f"Price they mentioned: ${int(price_floor):,}"' not in source
