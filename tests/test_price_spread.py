@@ -69,3 +69,32 @@ def test_rescore_with_arv_includes_spread():
     without = scorer.rescore_with_arv({'motivation_score': 40, 'move_score': 0, 'property_type': 'Single Family'}, ARV)
     assert 'price_spread_pct' not in without
     assert result['deal_score'] == without['deal_score'] + 30
+
+
+def _parse(text):
+    import io
+    from backend.scout.parser import parse_csv
+    return parse_csv(io.StringIO(text))
+
+
+def test_csv_list_price_becomes_cents():
+    rows = _parse('APN,Address,List Price\n111-222-33,1 A St,"$249,900"\n')
+    assert rows[0]['last_list_price'] == 24990000
+
+
+def test_csv_list_price_header_aliases():
+    for header in ('Listing Price', 'MLS Amount', 'Asking Price', 'current_list_price'):
+        rows = _parse(f'Address,{header}\n1 A St,300000\n')
+        assert rows[0]['last_list_price'] == 30000000, header
+
+
+def test_csv_without_list_price_leaves_key_out():
+    for text in ('Address,City\n1 A St,Stockton\n', 'Address,List Price\n1 A St,\n', 'Address,List Price\n1 A St,0\n', 'Address,List Price\n1 A St,n/a\n', 'Address,List Price\n1 A St,-5\n'):
+        assert 'last_list_price' not in _parse(text)[0], text
+
+
+def test_csv_list_price_feeds_spread(monkeypatch):
+    comps(monkeypatch)
+    rows = _parse('APN,Address,City,Beds,Sqft,Year Built,Property Type,List Price\n12345678,1 A St,Stockton,3,1400,1965,Single Family,250000\n')
+    scored = scorer.score_properties(rows)
+    assert scored[0]['price_spread_pct'] == 31.2

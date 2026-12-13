@@ -30,6 +30,7 @@ FIELD_MAP = {
     "nod_date": ["nod_date", "notice_of_default_date", "nod_recording_date"],
     "auction_date": ["auction_date", "foreclosure_auction_date", "trustee_sale_date"],
     "last_sale_price": ["last_sale_price", "last_sold_price", "prior_sale_price"],
+    "list_price": ["list_price", "listing_price", "current_list_price", "mls_list_price", "mls_amount", "asking_price"],
 }
 
 
@@ -187,6 +188,11 @@ def parse_csv(file_path: str) -> list[dict[str, Any]]:
                 "last_sale_price": _to_cents(_find_value(normalized_row, FIELD_MAP["last_sale_price"])),
                 "status": "new",
             }
+
+            # Only set when present, so a list without prices never blanks one the MLS scrapers saved.
+            list_price = _to_cents(_find_value(normalized_row, FIELD_MAP["list_price"]))
+            if list_price is not None and list_price > 0:
+                prop["last_list_price"] = list_price
 
             properties.append(prop)
             parsed += 1
