@@ -7,6 +7,9 @@ SCORE_HIGH_PRIORITY = 85
 SCORE_CREATE_LEAD = 50
 SCORE_DRIP_ONLY = 35
 
+# Flat repair allowance in cents, matching the MAO formula until real repair estimates exist.
+REPAIR_ALLOWANCE_CENTS = 2500000
+
 _DISQUALIFY_TYPES = {
     "land", "lot", "vacant land", "acreage", "agricultural",
     "farm", "ranch", "commercial", "industrial", "mobile",
@@ -196,8 +199,37 @@ def _compute_arv(prop: dict) -> int | None:
     return None
 
 
+def _asking_price(prop: dict) -> int | None:
+    price = prop.get("last_list_price")
+    if isinstance(price, bool) or not isinstance(price, int) or price <= 0:
+        return None
+    return price
+
+
+def _price_spread_pct(prop: dict, arv: int | None) -> float | None:
+    """(ARV - asking - repairs) / ARV as a percentage. None without both prices."""
+    asking = _asking_price(prop)
+    if isinstance(arv, bool) or not isinstance(arv, int) or arv <= 0 or asking is None:
+        return None
+    return round((arv - asking - REPAIR_ALLOWANCE_CENTS) * 100 / arv, 1)
+
+
+def _spread_points(spread_pct: float | None) -> int:
+    if spread_pct is None:
+        return 0
+    if spread_pct >= 30:
+        return 30
+    if spread_pct >= 20:
+        return 22
+    if spread_pct >= 10:
+        return 12
+    if spread_pct >= 0:
+        return 4
+    return -15
+
+
 def _deal_score(prop: dict, arv: int | None) -> int:
-    score = 0
+    score = _spread_points(_price_spread_pct(prop, arv))
     equity_pct = prop.get("equity_pct") or 0
     free_clear = bool(prop.get("free_and_clear")) or prop.get("distress_type") == "free_and_clear"
 
@@ -246,7 +278,7 @@ def _deal_score(prop: dict, arv: int | None) -> int:
         else:
             score += 1
 
-    return min(score, 100)
+    return max(0, min(score, 100))
 
 
 def calculate_distress_score(prop: dict) -> int:
@@ -275,6 +307,9 @@ def calculate_distress_score(prop: dict) -> int:
     prop["estimated_arv"] = arv
     prop["mao"] = mao
     prop["move_score"] = move_bonus
+    spread = _price_spread_pct(prop, arv)
+    if spread is not None:
+        prop["price_spread_pct"] = spread
 
     final = min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)
     logger.debug(
@@ -296,7 +331,11 @@ def rescore_with_arv(row: dict, arv: int) -> dict:
     if not isinstance(move_bonus, int) or isinstance(move_bonus, bool):
         move_bonus = 0
     deal = _deal_score(row, arv)
-    return {"deal_score": deal, "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)}
+    result = {"deal_score": deal, "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)}
+    spread = _price_spread_pct(row, arv)
+    if spread is not None:
+        result["price_spread_pct"] = spread
+    return result
 
 
 def score_properties(properties: list[dict]) -> list[dict]:
