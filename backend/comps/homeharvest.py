@@ -1,11 +1,34 @@
+from datetime import datetime, timedelta, timezone
+
 from loguru import logger
+import pandas as pd
 
 try:
     from homeharvest import scrape_property
     _HH_AVAILABLE = True
 except ImportError:
     _HH_AVAILABLE = False
-    logger.warning("homeharvest not installed — comps fallback to assessed value")
+    logger.warning("homeharvest not installed — no comps, ARV stays empty")
+
+
+SEARCH_RADIUS_MILES = 1.0
+SEARCH_PAST_DAYS = 180
+RECENT_DAYS = 90
+OUTLIER_BAND = 0.25
+SQFT_BAND = 0.30
+MIN_COMPS = 3
+_SFR_STYLES = {"SINGLE_FAMILY", "SFR", "HOUSE", "RANCH", "COLONIAL", "TUDOR"}
+
+
+def _street_key(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.lower().replace(",", " ").replace(".", " ").split())
+
+
+def _keep_if_enough(df, mask):
+    narrowed = df[mask]
+    return narrowed if len(narrowed) >= MIN_COMPS else df
 
 
 def get_comps(
@@ -16,6 +39,10 @@ def get_comps(
     baths: int | None,
     sqft: int | None = None,
 ) -> dict:
+    """Sold comps within 1 mile over 180 days, priced on median $/sqft with outliers removed.
+
+    Recent (90-day) and similar-size sales are preferred whenever at least three remain.
+    """
     if not _HH_AVAILABLE:
         return _fallback(sqft)
 
@@ -23,85 +50,90 @@ def get_comps(
         df = scrape_property(
             location=f"{address}, {city}, {state}",
             listing_type="sold",
-            past_days=90,
-            radius=0.5,
+            past_days=SEARCH_PAST_DAYS,
+            radius=SEARCH_RADIUS_MILES,
         )
     except Exception as e:
         logger.error("homeharvest scrape_property failed city={} error={}", city, str(e))
         return _fallback(sqft)
 
-    if df is None or df.empty:
+    if df is None or df.empty or "sold_price" not in df.columns or "sqft" not in df.columns:
         logger.warning("homeharvest returned no results city={}", city)
         return _fallback(sqft)
 
     df = df.copy()
+    df["sold_price"] = pd.to_numeric(df["sold_price"], errors="coerce")
+    df["sqft"] = pd.to_numeric(df["sqft"], errors="coerce")
+    df = df[df["sold_price"].notna() & (df["sold_price"] > 0) & df["sqft"].notna() & (df["sqft"] > 0)]
 
-    if beds is not None:
-        df = df[
-            df["beds"].notna() &
-            (df["beds"] >= beds - 1) &
-            (df["beds"] <= beds + 1)
-        ]
+    subject = _street_key(address)
+    if subject:
+        for col in ("full_street_line", "street"):
+            if col in df.columns:
+                df = df[df[col].map(_street_key) != subject]
+
+    if beds is not None and "beds" in df.columns:
+        beds_col = pd.to_numeric(df["beds"], errors="coerce")
+        df = df[beds_col.notna() & (beds_col >= beds - 1) & (beds_col <= beds + 1)]
 
     if "style" in df.columns:
-        sfr_styles = {"SINGLE_FAMILY", "SFR", "HOUSE", "RANCH", "COLONIAL", "TUDOR"}
-        df = df[df["style"].str.upper().isin(sfr_styles) | df["style"].isna()]
+        df = df[df["style"].isna() | df["style"].astype(str).str.upper().isin(_SFR_STYLES)]
 
     if df.empty:
         logger.warning("homeharvest: all comps filtered out address={}", address)
         return _fallback(sqft)
 
-    if "sold_price" not in df.columns:
-        return _fallback(sqft)
-    price_col = "sold_price"
-    df = df[df[price_col].notna() & (df[price_col] > 0)]
-    df = df[df["sqft"].notna() & (df["sqft"] > 0)]
+    searched = len(df)
 
+    if sqft and sqft > 0:
+        df = _keep_if_enough(df, (df["sqft"] >= sqft * (1 - SQFT_BAND)) & (df["sqft"] <= sqft * (1 + SQFT_BAND)))
+
+    cutoff = pd.Timestamp(datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS))
+    if "last_sold_date" in df.columns:
+        df["_sold"] = pd.to_datetime(df["last_sold_date"], errors="coerce", utc=True)
+    else:
+        df["_sold"] = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns, UTC]")
+    df = _keep_if_enough(df, df["_sold"].notna() & (df["_sold"] >= cutoff))
+
+    df["ppsf"] = df["sold_price"] / df["sqft"]
+    median_ppsf = df["ppsf"].median()
+    before_outliers = len(df)
+    if before_outliers >= MIN_COMPS:
+        df = df[(df["ppsf"] - median_ppsf).abs() <= median_ppsf * OUTLIER_BAND]
+    outliers_removed = before_outliers - len(df)
     if df.empty:
         return _fallback(sqft)
 
-    df["ppsf"] = df[price_col] / df["sqft"]
-
-    avg_ppsf = df["ppsf"].mean()
-    min_price = int(df[price_col].min())
-    max_price = int(df[price_col].max())
     comp_count = len(df)
+    median_ppsf = df["ppsf"].median()
+    recent_only = bool((df["_sold"].notna() & (df["_sold"] >= cutoff)).all())
 
-    arv_estimate = 0
     if sqft and sqft > 0:
-        arv_estimate = int(avg_ppsf * sqft * 100)
-    elif comp_count > 0:
-        arv_estimate = int(df[price_col].median() * 100)
-
-    close_df = df
-    if "distance" in df.columns:
-        close_df = df[df["distance"].notna() & (df["distance"] <= 0.25)]
-
-    if len(close_df) >= 3:
-        confidence = "HIGH"
-    elif comp_count >= 3:
-        confidence = "MEDIUM"
-    elif comp_count >= 1:
-        confidence = "LOW"
+        arv_estimate = int(round(median_ppsf * sqft * 100))
     else:
-        return _fallback(sqft)
+        arv_estimate = int(round(df["sold_price"].median() * 100))
+
+    if comp_count >= 5 and recent_only:
+        confidence = "HIGH"
+    elif comp_count >= MIN_COMPS:
+        confidence = "MEDIUM"
+    else:
+        confidence = "LOW"
 
     logger.info(
-        "homeharvest comps address={} count={} ppsf={:.2f} arv={} confidence={}",
-        address,
-        comp_count,
-        avg_ppsf,
-        arv_estimate,
-        confidence,
+        "homeharvest comps address={} searched={} used={} outliers={} recent_only={} ppsf={:.2f} arv={} confidence={}",
+        address, searched, comp_count, outliers_removed, recent_only, median_ppsf, arv_estimate, confidence,
     )
 
     return {
         "arv_estimate": arv_estimate,
         "comp_count": comp_count,
-        "price_per_sqft": int(avg_ppsf * 100),
+        "price_per_sqft": int(round(median_ppsf * 100)),
         "confidence": confidence,
-        "comp_range_low": int(min_price * 100),
-        "comp_range_high": int(max_price * 100),
+        "comp_range_low": int(df["sold_price"].min() * 100),
+        "comp_range_high": int(df["sold_price"].max() * 100),
+        "outliers_removed": outliers_removed,
+        "recent_only": recent_only,
         "source": "homeharvest",
     }
 
