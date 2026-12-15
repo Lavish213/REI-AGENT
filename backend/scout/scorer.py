@@ -256,8 +256,9 @@ def calculate_distress_score(prop: dict) -> int:
         prop["disqualified_reason"] = reason
         prop["motivation_score"] = 0
         prop["deal_score"] = 0
-        prop["estimated_arv"] = 0
-        prop["mao"] = 0
+        prop["estimated_arv"] = None
+        prop["mao"] = None
+        prop["arv_confidence"] = None
         logger.debug("disqualified apn={} reason={}", prop.get("apn"), reason)
         return 0
 

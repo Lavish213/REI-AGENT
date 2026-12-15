@@ -132,7 +132,10 @@ def upsert_property(data: dict) -> str:
     payload = {key: value for key, value in data.items() if not key.startswith("_")}
     for field in ("estimated_arv", "mao"):
         require_price_cents(field, payload.get(field))
-    if payload.get("estimated_arv") is None:
+    if payload.get("deal_viable") is False:
+        for field in ("estimated_arv", "mao", "arv_confidence"):
+            payload[field] = None
+    elif not payload.get("estimated_arv"):
         for field in ("estimated_arv", "mao", "arv_confidence"):
             payload.pop(field, None)
     client = _get_client()

@@ -366,3 +366,19 @@ def test_rescore_handles_missing_stored_scores():
     result = scorer.rescore_with_arv({'motivation_score': None, 'move_score': True, 'distress_type': 'vacant'}, 40000000)
     assert result['deal_score'] == 25
     assert 0 <= result['distress_score'] <= 100
+
+
+def test_disqualified_property_clears_valuation_instead_of_zero(monkeypatch):
+    client = Client()
+    monkeypatch.setattr(db, '_get_client', lambda: client)
+    db.upsert_property({'apn': '1', 'address': '1 A St', 'deal_viable': False, 'estimated_arv': None, 'mao': None, 'arv_confidence': None})
+    payload = client.writes[0][2]
+    assert payload['estimated_arv'] is None and payload['mao'] is None and payload['arv_confidence'] is None
+
+
+def test_zero_valuation_is_never_written(monkeypatch):
+    client = Client()
+    monkeypatch.setattr(db, '_get_client', lambda: client)
+    db.upsert_property({'apn': '1', 'address': '1 A St', 'deal_viable': True, 'estimated_arv': 0, 'mao': 0})
+    payload = client.writes[0][2]
+    assert 'estimated_arv' not in payload and 'mao' not in payload

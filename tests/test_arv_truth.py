@@ -186,3 +186,11 @@ def test_tax_based_estimated_value_never_disqualifies(value, monkeypatch):
 def test_arv_bonus_follows_stockton_market_prices(dollars, bonus):
     prop = {'property_type': 'vacant', 'equity_pct': 0}
     assert scorer._deal_score(prop, dollars * 100) - scorer._deal_score(prop, None) == bonus
+
+
+def test_disqualified_property_has_no_price_instead_of_zero(monkeypatch):
+    monkeypatch.setattr(homeharvest, 'get_comps', no_comps)
+    prop = house(beds=0)
+    assert scorer.calculate_distress_score(prop) == 0
+    assert prop['deal_viable'] is False
+    assert prop['estimated_arv'] is None and prop['mao'] is None and prop['arv_confidence'] is None
