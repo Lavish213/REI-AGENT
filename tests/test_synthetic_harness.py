@@ -311,3 +311,26 @@ def test_unmarked_call_skips_rows_carrying_another_runs_markers(monkeypatch):
     monkeypatch.setattr("backend.lib.db.synthetic_inbound_calls_since", lambda since: rows)
     monkeypatch.setattr("backend.lib.db.synthetic_call_markers_since", lambda since: {RUN: ["harbor", "juniper"], OTHER: ["canyon", "dolphin"]})
     assert harness.grade_run(run)["sophia_call_row"] == "mine"
+
+
+def test_marker_words_are_whole_words_and_not_inside_each_other():
+    assert "umber" not in harness.WORDS
+    assert not [(a, b) for a in harness.WORDS for b in harness.WORDS if a != b and a in b]
+
+
+def test_marker_inside_an_ordinary_word_is_not_leakage():
+    transcript = "SOPHIA: Understood, your number has been removed.\nSELLER: Test words cobalt walnut."
+    grade = harness.grade_transcript("stop_request", transcript, ["cobalt", "walnut"], ["umber", "ember"], True, "completed", 27)
+    assert grade["checks"]["no_cross_call_leakage"] and grade["passed"]
+
+
+def test_unmarked_call_is_not_skipped_for_an_ordinary_word(monkeypatch):
+    placed = "2026-12-15T10:42:07+00:00"
+    run = {"id": RUN, "request": {"script": "early_hangup"}, "result": {"placed_at": placed, "markers": ["kestrel", "apricot"], "call_status": "completed", "call_duration_seconds": 9}}
+    rows = [
+        {"id": "mine", "transcript": "SOPHIA: Hey.\nSELLER: Oh, sorry. Wrong number.", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:42:17+00:00"},
+        {"id": "silence", "transcript": "SOPHIA: Hey.\nSOPHIA: Still there?", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:42:32+00:00"},
+    ]
+    monkeypatch.setattr("backend.lib.db.synthetic_inbound_calls_since", lambda since: rows)
+    monkeypatch.setattr("backend.lib.db.synthetic_call_markers_since", lambda since: {RUN: ["kestrel", "apricot"], OTHER: ["umber", "ember"]})
+    assert harness.grade_run(run)["sophia_call_row"] == "mine"
