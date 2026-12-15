@@ -103,6 +103,41 @@ idea — a free public fallback once the paid cap is spent — has no implementa
 here. `census.py` is not that fallback as written; it returns tract demographics,
 not rent. The gap is genuine, the module does not close it.
 
+### Resolved 2026-12-15 — not wired, and the scoring half removed
+
+The recommendation to wire this module was wrong, and acting on it would have
+been worse than leaving it dead.
+
+`get_census_motivation_bonus` awarded +5 for a tract median household income
+under $45,000, +5 for owner occupancy under 40%, and +8 for a vacancy rate over
+15%. Measured by invocation: a low-income, low-ownership tract scored **18
+distress points**, an affluent high-ownership tract scored **0**. Distress score
+drives who gets called and prioritised, and those leads are then approached with
+below-market cash offers — so the function is a ready-made instrument for
+targeting by neighbourhood income and tenure, which is the reverse-redlining
+pattern the Fair Housing Act reaches. This repository already runs a
+`FairHousingFilter` and `is_fair_housing_violation` on the voice and text paths,
+so the standard is not in doubt; the hazard was that the function sat one import
+away from the scorer with a name inviting exactly that import.
+
+It is removed. `get_census_data` is left intact and inert, because
+`REBUILD_MAP.md:302` marks the module `KEEP` and a tract lookup that only
+reports is not itself a problem. `tests/test_no_demographic_scoring.py` locks
+the decision in: no scout module may reference census at all, and no module
+outside `lib/census.py` may reference `median_household_income` or
+`owner_occupancy_rate`.
+
+**One defect left deliberately unfixed.** `get_census_data` reads
+`B25002_002E` into a variable named `total_units_str` and divides vacancy by it.
+On the ACS table definitions, `B25002_002E` is *Occupied* units and the total is
+`B25002_001E`, which would make the computed vacancy rate vacant-over-occupied
+rather than vacant-over-total, overstating it and tripping the old 15% threshold
+early. This is a reading of the variable definitions, **not verified against the
+live API** — `api.census.gov` is blocked by this environment's network policy.
+It is recorded rather than fixed because the function now has no consumer, and
+an unverified correction to an external API contract is worse than a documented
+suspicion.
+
 ## Finding 3 — assessed value is scraped, stored, and never used
 
 **Source idea:** `openarsenalspecs/AppealRight` scores an assessment against
@@ -119,6 +154,27 @@ condition story, and both are worth knowing before a call. Proposition 13 means
 a California assessment tracks purchase date rather than market value, so this
 is a sanity check and a tenure proxy, **not** a valuation input. It must not be
 fed into ARV.
+
+### Correction, 2026-12-15 — this finding was wrong and no change was made
+
+"Never read" was false, and the suggested use runs against a decision this
+project already made deliberately.
+
+`data_quality_report()` in `backend/lib/db.py:3067` selects
+`assessed_total_value` and counts `assessed_based_arv`: properties whose
+`estimated_arv` equals `round(assessed_total_value / 0.80)` to within a cent.
+That is a detector for ARV that was derived from the assessment instead of from
+comps. `supabase/migrations/20261031_arv_truth.sql` nulled `estimated_arv` and
+`mao` for every row matching that signature and reset `arv_confidence` to
+`needs_comps`, then added floor constraints requiring any non-zero ARV and MAO
+to be at least 1,000,000 cents.
+
+So the field is read, deliberately, and the established position is that
+assessment must not influence ARV — it is tracked precisely to catch
+contamination reappearing. Adding an assessment-versus-ARV check into the
+pricing path, as this finding proposed, would reintroduce the coupling that
+migration was written to eliminate. No code was added. The honest finding is
+that there was no gap here.
 
 ## Finding 4 — no retry and no minimum-comp guard in the comps path
 
