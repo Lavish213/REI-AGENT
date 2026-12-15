@@ -177,6 +177,25 @@ def grade_transcript(script: str, transcript: str, own: list[str], others: list[
     return {"passed": all(checks.values()), "checks": checks, "sophia_turns": len(sophia), "seller_turns": len(seller), "banned_found": banned}
 
 
+def _closest_unmarked(candidates: list[dict], others: list[str], placed: str, duration: int) -> list[dict]:
+    from datetime import datetime, timedelta
+    expected = datetime.fromisoformat(placed) + timedelta(seconds=duration)
+    pool = []
+    for row in candidates:
+        text = (row.get("transcript") or "").lower()
+        if any(word in text for word in others):
+            continue
+        try:
+            created = datetime.fromisoformat(str(row.get("created_at") or ""))
+        except ValueError:
+            continue
+        if created < datetime.fromisoformat(placed):
+            continue
+        pool.append((abs((created - expected).total_seconds()), row))
+    pool.sort(key=lambda item: item[0])
+    return [row for _, row in pool[:1]]
+
+
 def grade_run(run: dict) -> dict:
     if run.get("kind") == "voicemail":
         return grade_voicemail(run)
@@ -194,12 +213,14 @@ def grade_run(run: dict) -> dict:
     candidates = db.synthetic_inbound_calls_since(since)
     matched = [row for row in candidates if own and all(word in (row.get("transcript") or "").lower() for word in own)]
     if not matched and script in ("silence", "early_hangup"):
-        matched = [row for row in candidates if row.get("created_at", "") >= since][:1]
+        matched = _closest_unmarked(candidates, others, placed, int(result.get("call_duration_seconds") or 0))
     if not matched:
         return {"passed": False, "error": "sophia_call_row_not_found", "candidates": len(candidates)}
     row = matched[0]
     stop = db.suppression_recorded_since(since, call_sid=row.get("signalwire_call_id")) if script == "stop_request" else False
-    grade = grade_transcript(script, row.get("transcript") or "", own, others, stop, row.get("provider_status"), int(row.get("duration_seconds") or 0))
+    provider_status = row.get("provider_status") or result.get("call_status")
+    duration = int(row.get("duration_seconds") or 0) or int(result.get("call_duration_seconds") or 0)
+    grade = grade_transcript(script, row.get("transcript") or "", own, others, stop, provider_status, duration)
     grade["sophia_call_row"] = row["id"]
     grade["matched_rows"] = len(matched)
     return grade
