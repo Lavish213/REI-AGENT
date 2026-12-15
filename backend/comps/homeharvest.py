@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from loguru import logger
+import numpy as np
 import pandas as pd
 
 try:
@@ -14,6 +15,7 @@ except ImportError:
 SEARCH_RADIUS_MILES = 1.0
 SEARCH_PAST_DAYS = 180
 RECENT_DAYS = 90
+NEAR_MILES = 0.5
 OUTLIER_BAND = 0.25
 SQFT_BAND = 0.30
 MIN_COMPS = 3
@@ -24,6 +26,23 @@ def _street_key(value) -> str:
     if not isinstance(value, str):
         return ""
     return " ".join(value.lower().replace(",", " ").replace(".", " ").split())
+
+
+def _coords_ok(lat, lon) -> bool:
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) for v in (lat, lon))
+
+
+def _miles_from(df, lat: float, lon: float):
+    """Great-circle miles from the subject to each sale; NaN where a sale has no coordinates."""
+    lat2 = np.radians(pd.to_numeric(df["latitude"], errors="coerce"))
+    lon2 = np.radians(pd.to_numeric(df["longitude"], errors="coerce"))
+    lat1, lon1 = np.radians(lat), np.radians(lon)
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 3958.8 * np.arcsin(np.sqrt(a))
+
+
+def _round_miles(value) -> float | None:
+    return round(float(value), 2) if pd.notna(value) else None
 
 
 def _keep_if_enough(df, mask):
@@ -38,10 +57,13 @@ def get_comps(
     beds: int | None,
     baths: int | None,
     sqft: int | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
 ) -> dict:
     """Sold comps within 1 mile over 180 days, priced on median $/sqft with outliers removed.
 
-    Recent (90-day) and similar-size sales are preferred whenever at least three remain.
+    With the subject's coordinates, sales within half a mile are preferred; then
+    similar-size and recent (90-day) sales, each whenever at least three remain.
     """
     if not _HH_AVAILABLE:
         return _fallback(sqft)
@@ -85,6 +107,14 @@ def get_comps(
 
     searched = len(df)
 
+    has_coords = _coords_ok(latitude, longitude) and {"latitude", "longitude"} <= set(df.columns)
+    if has_coords:
+        df["_miles"] = _miles_from(df, latitude, longitude)
+        has_coords = bool(df["_miles"].notna().any())
+    if has_coords:
+        # Sales without coordinates stay in the pool; they just never count as near.
+        df = _keep_if_enough(df, df["_miles"] <= NEAR_MILES)
+
     if sqft and sqft > 0:
         df = _keep_if_enough(df, (df["sqft"] >= sqft * (1 - SQFT_BAND)) & (df["sqft"] <= sqft * (1 + SQFT_BAND)))
 
@@ -107,13 +137,14 @@ def get_comps(
     comp_count = len(df)
     median_ppsf = df["ppsf"].median()
     recent_only = bool((df["_sold"].notna() & (df["_sold"] >= cutoff)).all())
+    near_only = has_coords and bool((df["_miles"] <= NEAR_MILES).all())
 
     if sqft and sqft > 0:
         arv_estimate = int(round(median_ppsf * sqft * 100))
     else:
         arv_estimate = int(round(df["sold_price"].median() * 100))
 
-    if comp_count >= 5 and recent_only:
+    if comp_count >= 5 and recent_only and near_only:
         confidence = "HIGH"
     elif comp_count >= MIN_COMPS:
         confidence = "MEDIUM"
@@ -134,6 +165,9 @@ def get_comps(
         "comp_range_high": int(df["sold_price"].max() * 100),
         "outliers_removed": outliers_removed,
         "recent_only": recent_only,
+        "near_only": near_only,
+        "median_distance_miles": _round_miles(df["_miles"].median()) if has_coords else None,
+        "max_distance_miles": _round_miles(df["_miles"].max()) if has_coords else None,
         "source": "homeharvest",
     }
 
@@ -156,7 +190,8 @@ def trigger_arv_computation(property_id: str, address: str, sqft: int | None = N
         prop = get_property_by_id(property_id)
         if not prop or not prop.get("city") or not prop.get("state"):
             return
-        result = get_comps(address, prop["city"], prop["state"], prop.get("beds"), prop.get("baths"), sqft)
+        result = get_comps(address, prop["city"], prop["state"], prop.get("beds"), prop.get("baths"), sqft,
+                           latitude=prop.get("latitude"), longitude=prop.get("longitude"))
         if not result or str(result.get("confidence")).lower() not in {"medium", "high"} or not result.get("arv_estimate"):
             return
         arv = int(result["arv_estimate"])

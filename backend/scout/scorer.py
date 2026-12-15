@@ -176,9 +176,27 @@ def _move_score(prop: dict) -> int:
     return min(score, 30)
 
 
+def _coordinates(prop: dict) -> tuple[float | None, float | None]:
+    """Stored coordinates, else one Census geocode saved onto the property."""
+    lat, lon = prop.get("latitude"), prop.get("longitude")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and not isinstance(lat, bool) and not isinstance(lon, bool):
+        return float(lat), float(lon)
+    try:
+        from backend.lib.geocoder import geocode
+        found = geocode(prop.get("address") or "", prop.get("city"), prop.get("state") or "CA", prop.get("zip"))
+    except Exception as e:
+        logger.warning("geocode failed apn={} error_type={}", prop.get("apn"), type(e).__name__)
+        found = None
+    if not found:
+        return None, None
+    prop["latitude"], prop["longitude"] = found
+    return found
+
+
 def _compute_arv(prop: dict) -> int | None:
     try:
         from backend.comps.homeharvest import get_comps as hh_get_comps
+        lat, lon = _coordinates(prop)
         result = hh_get_comps(
             address=prop.get("address", ""),
             city=prop.get("city", ""),
@@ -186,6 +204,8 @@ def _compute_arv(prop: dict) -> int | None:
             beds=prop.get("beds"),
             baths=prop.get("baths"),
             sqft=prop.get("sqft"),
+            latitude=lat,
+            longitude=lon,
         )
         if result.get("arv_estimate") and result["arv_estimate"] > 0:
             prop["arv_confidence"] = result["confidence"]

@@ -98,3 +98,38 @@ def test_csv_list_price_feeds_spread(monkeypatch):
     rows = _parse('APN,Address,City,Beds,Sqft,Year Built,Property Type,List Price\n12345678,1 A St,Stockton,3,1400,1965,Single Family,250000\n')
     scored = scorer.score_properties(rows)
     assert scored[0]['price_spread_pct'] == 31.2
+
+
+def test_scorer_geocodes_once_and_passes_coordinates(monkeypatch):
+    from backend.lib import geocoder
+    calls, seen = [], {}
+    monkeypatch.setattr(geocoder, 'geocode', lambda *a, **k: calls.append(a) or (37.95, -121.29))
+
+    def fake_comps(**kwargs):
+        seen.update(kwargs)
+        return {'arv_estimate': ARV, 'confidence': 'HIGH', 'comp_count': 6, 'price_per_sqft': 28500}
+
+    monkeypatch.setattr(homeharvest, 'get_comps', fake_comps)
+    prop = house(zip='95202')
+    scorer.calculate_distress_score(prop)
+    assert calls == [('10 Main St', 'Stockton', 'CA', '95202')]
+    assert (seen['latitude'], seen['longitude']) == (37.95, -121.29)
+    assert (prop['latitude'], prop['longitude']) == (37.95, -121.29)
+
+
+def test_scorer_uses_stored_coordinates_without_geocoding(monkeypatch):
+    from backend.lib import geocoder
+    monkeypatch.setattr(geocoder, 'geocode', lambda *a, **k: (_ for _ in ()).throw(AssertionError('no geocode')))
+    seen = {}
+    monkeypatch.setattr(homeharvest, 'get_comps', lambda **kw: seen.update(kw) or {'arv_estimate': 0})
+    scorer.calculate_distress_score(house(latitude=37.9, longitude=-121.3))
+    assert (seen['latitude'], seen['longitude']) == (37.9, -121.3)
+
+
+def test_failed_geocode_still_prices_without_distance(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(homeharvest, 'get_comps', lambda **kw: seen.update(kw) or {'arv_estimate': ARV, 'confidence': 'MEDIUM', 'comp_count': 4, 'price_per_sqft': 28500})
+    prop = house()
+    scorer.calculate_distress_score(prop)
+    assert seen['latitude'] is None and 'latitude' not in prop
+    assert prop['estimated_arv'] == ARV
