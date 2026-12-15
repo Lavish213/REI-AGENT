@@ -42,6 +42,16 @@ def _run_scout() -> None:
         logger.exception("scout_run failed error={}", str(e))
 
 
+def _run_realtyapi_pricing() -> None:
+    try:
+        from backend.comps.realtyapi import run_scheduled
+        result = run_scheduled()
+        if result is not None:
+            logger.info("realtyapi_pricing completed priced={} thin={} calls={} stopped={}", result["priced"], result["thin_comps"], result["api_calls"], result["stopped"])
+    except Exception as e:
+        logger.error("realtyapi_pricing failed error_type={}", type(e).__name__)
+
+
 def _run_sophia_loop() -> None:
     try:
         from backend.alerts.sophia_loop import run_sophia_loop
@@ -213,6 +223,16 @@ async def _application_lifespan(app: FastAPI):
         hour="7,12,17",
         minute="0",
         id="scout_run",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    outbound_scheduler.add_job(
+        _run_realtyapi_pricing,
+        "cron",
+        hour="5",
+        minute="17",
+        id="realtyapi_pricing",
         replace_existing=True,
         max_instances=1,
     )
