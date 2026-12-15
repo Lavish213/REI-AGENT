@@ -140,6 +140,47 @@ is that nothing refuses to price on thin evidence.
 This is the finding with the most money attached, because ARV feeds
 `MAO = ARV * 0.70 - 25000` directly.
 
+### Correction, 2026-12-15 — the paragraph above was wrong
+
+Reading the comps path properly before building against this finding showed the
+claim that "nothing refuses to price on thin evidence" is false, and the retry
+half was pinned on the wrong module.
+
+**The floor already existed, in both paths.** `_confidence()` in the calculator
+opens with `if comp_count < 3: return "low"`, so a one-comp or two-comp set can
+never report better than low, `comp_strength` reads `weak`, and every
+`calculate_arv` result carries `method: "unreviewed_ppsf_diagnostic"` with
+`quote_authorized`, `offer_authorized` and `production_ready` all false. On the
+other path, `trigger_arv_computation` in `homeharvest.py` returns without
+writing unless confidence is medium or high. Verified by invocation: one comp
+yields `confidence='low'`, `comp_strength='weak'`; five yield `'high'` and
+`'strong'`, and neither is quote-authorized.
+
+**The retry gap was misattributed.** `redfin._get_comps_from_region` is a stub
+that logs `legacy_redfin_comps_disabled_missing_verified_region_contract` and
+returns `[]` unconditionally, so `redfin.get_comps` can only ever return empty
+and there is nothing there to retry. The only live comp fetch is
+`scrape_property` inside `homeharvest.get_comps`, where a single transient
+failure fell straight through to `_fallback` with confidence `NONE` and no
+second attempt. That gap was real and is what got fixed.
+
+**The sweep missed the guard that actually was absent.**
+`backend/api/routes/properties.py` wrote ARV on `if result["arv"]:` — any
+truthy value, with no confidence or comp-count check. It is unreachable today
+only because its comps come from the disabled Redfin stub, so `calculate_arv`
+always receives an empty list and returns `arv: None`. Restoring Redfin would
+have armed it: a one-comp, low-confidence ARV would have been written and fed
+to `MAO = ARV * 0.70 - 25000`.
+
+**Closed 2026-12-15.** `_scrape_with_retry` in `homeharvest.py` makes
+`SCRAPE_ATTEMPTS` (3) attempts with lengthening backoff and returns a distinct
+failure sentinel, so an exhausted retry is no longer indistinguishable from a
+genuine no-results answer. `arv_is_publishable` in `calculator.py` requires a
+positive integer ARV, medium-or-high confidence, and at least
+`MIN_COMPS_TO_PUBLISH` (3) comps; the route now calls it instead of testing
+truthiness. The predicate lives in the comps layer rather than the route,
+because AGENTS.md forbids business logic in API routes.
+
 ---
 
 ## Already covered — three ideas that need no work
