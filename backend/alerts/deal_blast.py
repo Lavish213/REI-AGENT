@@ -58,9 +58,9 @@ def _send_buyer_email(to, first_name, address, city, mao, arv, beds, baths, sqft
         + (f"\nNotes: {operator_notes}\n" if operator_notes else "")
         + f"\nReply or call/text {agent_ph} to move forward.\n\n— Sophia\n{from_name}"
     )
-    sg_id = send_email(to=to, subject=subject, body=body_plain)
-    logger.info("deal_blast_email to={} sent={}", to, sg_id is not None)
-    return bool(sg_id)
+    sent = bool(send_email(to=to, subject=subject, body=body_plain))
+    logger.info("deal_blast_email to={} sent={}", to, sent)
+    return sent
 
 
 def upsert_cash_buyer(data: dict) -> str | None:
