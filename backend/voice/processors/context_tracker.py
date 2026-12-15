@@ -180,6 +180,7 @@ class CallContext:
     last_price_mentioned: int | None = None
     timeline_mentioned: str | None = None
     disposition: str | None = None
+    answer_outcome: str = ""
     turn_count: int = 0
     owner_confirmed: bool = False
     ownership_denied: bool = False

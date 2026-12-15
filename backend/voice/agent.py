@@ -7,6 +7,8 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from backend.voice.outcomes import CALL_OUTCOMES, derive_call_outcome
+
 from loguru import logger
 
 from pipecat.adapters.schemas.function_schema import FunctionSchema
@@ -416,6 +418,31 @@ class _LoggingTwilioSerializer(TwilioFrameSerializer):
         return result
 
 
+def _build_answering_detector(call_context: dict[str, Any], call_ctx, call_sid: str, boss_mode: bool):
+    from backend.voice.answering import AnsweringDetector, anthropic_classifier, answering_detection_enabled
+    if boss_mode or not call_context.get("is_outbound") or not answering_detection_enabled():
+        return None
+    from backend.voice.outbound import build_screening_text, build_voicemail_text
+    lead = call_context.get("lead") or {}
+    prop = lead.get("properties") or {"address": call_context.get("address") or "your property"}
+    lead_id = call_context.get("lead_id") or ""
+
+    async def record(outcome: str) -> None:
+        call_ctx.answer_outcome = outcome
+        provider_outcome = {"voicemail": "voicemail", "unreachable": "failed"}.get(outcome)
+        if provider_outcome and lead_id and call_sid:
+            from backend.lib.db import update_lead_call_outcome
+            await asyncio.to_thread(update_lead_call_outcome, lead_id, provider_outcome, call_sid)
+
+    return AnsweringDetector(
+        classifier=anthropic_classifier(),
+        voicemail_text=build_voicemail_text(lead, prop),
+        screening_text=build_screening_text(lead, prop),
+        opener_text=_build_opener(call_context),
+        on_outcome=record,
+    )
+
+
 async def _monitor_call_capacity(task, lead_id: str, call_sid: str, interval: float = 30.0) -> None:
     from backend.voice.outbound import _renew_call_slot
     failures = 0
@@ -637,11 +664,13 @@ async def run_sophia_agent(
         ),
     )
 
+    answering = _build_answering_detector(call_context, call_ctx, call_sid, boss_mode)
     pipeline = Pipeline(
         [
             transport.input(),
             LatencyTrackerProcessor(latency_tracker),
             stt,
+            *([answering] if answering else []),
             ConversationTurnReset(call_ctx),
             SpeechUnderstandingProcessor(call_ctx),
             input_guard,
@@ -670,6 +699,7 @@ async def run_sophia_agent(
             ComplianceOutputFilter(call_ctx=call_ctx),
             TranscriptJournal(call_ctx, "assistant"),
             tts,
+            *([answering.gate()] if answering else []),
             LatencyTrackerProcessor(latency_tracker),
             TTSFrameProbe(),
             transport.output(),
@@ -814,6 +844,7 @@ async def _handle_call_end(
                 transcript=transcript,
                 disposition=disposition,
                 call_context=call_context,
+                outcome=derive_call_outcome(call_ctx),
             )
 
             await asyncio.gather(
@@ -881,6 +912,7 @@ async def _persist_call_result(
     transcript: str,
     disposition: str | None,
     call_context: dict | None = None,
+    outcome: str | None = None,
 ) -> str | None:
     direction = "outbound" if (call_context or {}).get("is_outbound") else "inbound"
 
@@ -893,6 +925,8 @@ async def _persist_call_result(
         "call_disposition": disposition,
         "created_at": datetime.now(UTC).isoformat(),
     }
+    if outcome in CALL_OUTCOMES:
+        call_data["call_outcome"] = outcome
 
     call_id_db = await asyncio.to_thread(insert_call, call_data)
     if not call_id_db:

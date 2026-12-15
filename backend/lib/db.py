@@ -69,13 +69,31 @@ class ScopedQuery:
         return response
 
 
+DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001'
+_UUID_PATTERN = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+
+class TenantConfigurationError(ValueError):
+    pass
+
+
+def configured_tenant_id() -> str:
+    tenant = os.environ.get('TENANT_ID', '').strip() or DEFAULT_TENANT_ID
+    if not _UUID_PATTERN.fullmatch(tenant):
+        raise TenantConfigurationError('TENANT_ID must be a lowercase canonical UUID')
+    return tenant
+
+
+def is_uuid(value) -> bool:
+    return isinstance(value, str) and _UUID_PATTERN.fullmatch(value.strip().lower()) is not None
+
+
 class TenantClient:
     def __init__(self, raw):
         self.raw = raw
 
     def table(self, name):
-        tenant = os.environ.get('TENANT_ID', '00000000-0000-0000-0000-000000000001').strip()
-        return ScopedQuery(self.raw, name, tenant) if name in TABLES else self.raw.table(name)
+        return ScopedQuery(self.raw, name, configured_tenant_id()) if name in TABLES else self.raw.table(name)
 
     def __getattr__(self, name):
         return getattr(self.raw, name)
@@ -184,6 +202,14 @@ def update_lead_stage(lead_id: str, stage: str) -> None:
 
 def insert_call(data: dict) -> str | None:
     client = _get_client()
+    call_sid = data.get("signalwire_call_id")
+    if call_sid:
+        call_id = record_call_lifecycle(data.get("lead_id"), call_sid, data.get("direction"), None)
+        fields = {key: value for key, value in data.items() if key not in {"lead_id", "signalwire_call_id", "direction", "created_at", "tenant_id"}}
+        if fields:
+            client.table("calls").update(fields).eq("id", call_id).execute()
+        logger.info("insert_call lead_id={} call_id={} correlated=true", data.get("lead_id"), call_id)
+        return call_id
     response = client.table("calls").insert(data).execute()
     call_id = response.data[0]["id"] if response.data else None
     logger.info("insert_call lead_id={} call_id={}", data.get("lead_id"), call_id)
@@ -756,7 +782,7 @@ def insert_transcript_chunks(call_id: str, lead_id: str | None, chunks: list[dic
         }
         for c in chunks
     ]
-    client.table("transcript_chunks").insert(rows).execute()
+    client.table("transcript_chunks").upsert(rows, on_conflict="call_id,sequence_order").execute()
     logger.info("insert_transcript_chunks call_id={} count={}", call_id, len(rows))
 
 
@@ -1517,14 +1543,53 @@ def warm_database() -> None:
     _get_client().table("leads").select("id").limit(1).execute()
 
 
-def save_recording_metadata(call_sid: str, recording_url: str, recording_sid: str, duration: int) -> None:
-    if not call_sid or not recording_url:
+CALL_STATUSES = frozenset({"queued", "initiated", "ringing", "in-progress", "answered", "completed", "busy", "no-answer", "failed", "canceled"})
+_CALL_SID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def _call_identity(lead_id: str | None, call_sid: str) -> tuple[str, str | None]:
+    if not isinstance(call_sid, str) or not _CALL_SID_PATTERN.fullmatch(call_sid):
+        raise ValueError("Invalid provider call ID")
+    if lead_id is not None and not is_uuid(lead_id):
+        raise ValueError("Lead ID must be a UUID")
+    return configured_tenant_id(), lead_id.strip().lower() if lead_id else None
+
+
+def record_call_lifecycle(lead_id: str | None, call_sid: str, direction: str | None, status: str | None, duration: int = 0) -> str:
+    tenant, lead = _call_identity(lead_id, call_sid)
+    if direction is not None and direction not in ("inbound", "outbound"):
+        raise ValueError("Invalid call direction")
+    if status is not None and status not in CALL_STATUSES:
+        raise ValueError("Invalid provider call status")
+    call_id = _get_client().rpc("record_call_lifecycle", {
+        "p_tenant_id": tenant,
+        "p_lead_id": lead,
+        "p_call_sid": call_sid,
+        "p_direction": direction,
+        "p_status": status,
+        "p_duration": max(0, int(duration or 0)),
+    }).execute().data
+    if not call_id:
+        raise RuntimeError("Call lifecycle persistence was not confirmed")
+    logger.info("call_lifecycle_recorded call_id={} status={}", call_id, status)
+    return call_id
+
+
+def save_recording_metadata(lead_id: str | None, call_sid: str, recording_url: str, recording_sid: str, duration: int) -> str:
+    if not recording_url:
         raise ValueError("Recording requires a provider call ID and URL")
-    _get_client().table("calls").update({
-        "recording_url": recording_url,
-        "recording_sid": recording_sid,
-        "recording_duration_seconds": max(0, duration),
-    }).eq("signalwire_call_id", call_sid).execute()
+    tenant, lead = _call_identity(lead_id, call_sid)
+    call_id = _get_client().rpc("record_call_recording", {
+        "p_tenant_id": tenant,
+        "p_lead_id": lead,
+        "p_call_sid": call_sid,
+        "p_recording_url": recording_url,
+        "p_recording_sid": recording_sid,
+        "p_duration": max(0, int(duration or 0)),
+    }).execute().data
+    if not call_id:
+        raise RuntimeError("Recording persistence was not confirmed")
+    return call_id
 
 
 def save_call_grade(call_sid: str, values: dict) -> None:
@@ -2090,8 +2155,11 @@ def dashboard_business_source(lead_id):
     return {"lead": lead, "appointment": reservation, "offers": get_offers_for_lead(lead_id)[:20], "followups": _get_client().table('followups').select('id,state,scheduled_at,followup_type').eq('lead_id', lead_id).order('scheduled_at').limit(20).execute().data or [], "email_replies": _get_client().table('email_reply_events').select('id,body,created_at').eq('lead_id', lead_id).order('created_at', desc=True).limit(20).execute().data or []}
 
 
-def dashboard_lead_refresh_ids(offset=0):
-    rows = _get_client().table("leads").select("id").eq("tenant_id", os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")).order("id").range(offset, offset + 99).execute().data
+def dashboard_lead_refresh_ids(offset=0, changed_since=None):
+    query = _get_client().table("leads").select("id").eq("tenant_id", os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001"))
+    if changed_since:
+        query = query.gt("updated_at", changed_since)
+    rows = query.order("id").range(offset, offset + 99).execute().data
     return [row['id'] for row in rows if row.get('id')]
 
 
@@ -2984,3 +3052,61 @@ def store_imported_lead_contacts(lead_id, phone=None, email=None):
         values['owner_email'] = email.strip().lower()
     if len(values) > 1:
         _get_client().table('leads').update(values).eq('id', lead_id).execute()
+
+
+def claim_synthetic_harness_run(worker: str) -> dict | None:
+    rows = _get_client().rpc("claim_synthetic_harness_run", {"p_worker": worker, "p_max_active_calls": 2}).execute().data or []
+    return rows[0] if rows else None
+
+
+def update_synthetic_harness_run(run_id: str, status: str | None, patch: dict) -> dict:
+    if not is_uuid(run_id):
+        raise ValueError("Harness run ID must be a UUID")
+    row = _get_client().rpc("update_synthetic_harness_run", {"p_id": run_id, "p_status": status, "p_patch": patch}).execute().data
+    if not row:
+        raise RuntimeError("Harness run update was not confirmed")
+    return row
+
+
+def get_synthetic_harness_run(run_id: str) -> dict | None:
+    if not is_uuid(run_id):
+        return None
+    row = _get_client().rpc("get_synthetic_harness_run", {"p_id": run_id}).execute().data
+    return row if isinstance(row, dict) and row.get("id") else None
+
+
+def synthetic_inbound_calls_since(since_iso: str) -> list[dict]:
+    return _get_client().table("calls").select("id,signalwire_call_id,transcript,provider_status,duration_seconds,created_at").eq("direction", "inbound").gte("created_at", since_iso).order("created_at").limit(50).execute().data or []
+
+
+def synthetic_call_markers_since(since_iso: str) -> dict:
+    rows = _get_client().table("synthetic_harness_runs").select("id,result").eq("kind", "call").gte("created_at", since_iso).limit(200).execute().data or []
+    return {row["id"]: (row.get("result") or {}).get("markers") or [] for row in rows}
+
+
+def suppression_recorded_since(since_iso: str, call_sid: str | None = None, contact_point: str | None = None) -> bool:
+    query = _get_client().table("suppression_events").select("id").gte("occurred_at", since_iso)
+    if call_sid:
+        query = query.eq("call_sid", call_sid)
+    if contact_point:
+        query = query.eq("contact_point", contact_point)
+    return bool(query.limit(1).execute().data)
+
+
+def harness_voicemail_already_placed(run_id: str) -> bool:
+    rows = _get_client().table("synthetic_harness_runs").select("id,result").eq("kind", "voicemail").neq("id", run_id).limit(50).execute().data or []
+    return any((row.get("result") or {}).get("call_sid") for row in rows)
+
+
+def harness_call_evidence(call_sid: str) -> dict:
+    client = _get_client()
+    event = client.table("provider_call_events").select("outcome,duration_seconds").eq("call_sid", call_sid).limit(1).execute().data or []
+    row = client.table("calls").select("id,transcript,provider_status,duration_seconds").eq("signalwire_call_id", call_sid).limit(1).execute().data or []
+    return {"provider_event": event[0] if event else None, "call_row": row[0] if row else None}
+
+
+def call_transcript(call_id: str) -> str:
+    if not is_uuid(call_id):
+        raise ValueError("Call ID must be a UUID")
+    rows = _get_client().table("calls").select("transcript").eq("id", call_id).limit(1).execute().data or []
+    return (rows[0].get("transcript") or "") if rows else ""

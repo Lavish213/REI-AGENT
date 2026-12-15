@@ -270,6 +270,7 @@ async def lifespan(app: FastAPI):
     delivery = None
     recovery = None
     provider_events = None
+    harness = None
     try:
         if os.environ.get("CONTACT_SUPPRESSION_PATH") or os.environ.get("OUTBOUND_ENABLED", "false").lower() == "true":
             await asyncio.to_thread(db.suppression_journal_health)
@@ -278,9 +279,14 @@ async def lifespan(app: FastAPI):
         provider_events = asyncio.create_task(recover_loop())
         delivery = await start_recovery()
         recovery = asyncio.create_task(_bob_fact_recovery_loop()) if os.environ.get("VOICE_FACT_OUTBOX_PATH") else None
+        from backend.voice.synthetic_harness import harness_enabled, harness_loop
+        harness = asyncio.create_task(harness_loop()) if harness_enabled() else None
         async with _application_lifespan(app):
             yield
     finally:
+        if harness:
+            harness.cancel()
+            await asyncio.gather(harness, return_exceptions=True)
         if provider_events:
             provider_events.cancel()
             await asyncio.gather(provider_events, return_exceptions=True)
@@ -323,6 +329,8 @@ app.include_router(properties.router, prefix="/api")
 app.include_router(sms.router, prefix="/api")
 app.include_router(workflow.router, prefix="/api")
 app.include_router(outbound_router, prefix="/api")
+from backend.voice.synthetic_harness import router as synthetic_harness_router
+app.include_router(synthetic_harness_router, prefix="/api")
 app.include_router(sms_status_router, prefix="/api")
 app.include_router(intel_router, prefix="/api")
 app.include_router(email_webhook_router, prefix="/api")
