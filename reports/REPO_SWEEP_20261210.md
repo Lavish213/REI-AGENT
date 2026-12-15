@@ -63,6 +63,25 @@ listing that never moved its price. `days_on_market` is real: written by
 prior observation on re-ingest, and a scorer test. Not a one-line fix, because
 the value is in the change tracking, not the column.
 
+**Closed 2026-12-15.** `supabase/migrations/20261215_price_drop_count.sql` adds
+the column and backfills 1 for any row already flagged `price_reduced`, so
+existing history is not thrown away. The writer went into
+`upsert_listing_candidate` in `backend/lib/db.py`, which was already the
+read-then-update path for a re-observed parcel but selected only `id`; it now
+also reads `last_list_price`, `price_drop_count` and `price_reduced`, and
+increments the count when the new asking price is a real cut.
+
+Two judgment calls worth recording. A cut must be at least
+`PRICE_DROP_MIN_FRACTION` (1%) of the prior price to count, so a staging
+artifact or a hundred-dollar tweak does not read as seller motivation; at 1% a
+$400,000 listing needs a $4,000 cut. And `price_reduced` was being overwritten
+on every re-ingest from the source's own `distress_type` label, which could
+flip a true flag back to false on the next quiet observation — it is now true
+if the source says so, or a drop was detected, or it was already true.
+
+The scoring consequence is the point: a listing with long days-on-market and
+two or more cuts now scores +15 from `_move_score` instead of +5.
+
 ## Finding 2 — `backend/lib/census.py` is dead code with a scoring function in it
 
 **Source idea:** `jmvestal/dealfinder` added "bedroom-specific Census ACS data"

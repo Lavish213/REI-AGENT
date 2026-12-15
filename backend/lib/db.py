@@ -2166,13 +2166,45 @@ def _private_journal_connection(path, statements):
         os.close(lock)
 
 
+PRICE_DROP_MIN_FRACTION = 0.01
+
+
+def is_price_drop(previous, current) -> bool:
+    if type(previous) is not int or type(current) is not int:
+        return False
+    if previous <= 0 or current <= 0 or current >= previous:
+        return False
+    return (previous - current) >= previous * PRICE_DROP_MIN_FRACTION
+
+
 def upsert_listing_candidate(data: dict):
     client = _get_client()
-    existing = client.table("properties").select("id").eq("apn", data["apn"]).limit(1).execute()
+    existing = (
+        client.table("properties")
+        .select("id,last_list_price,price_drop_count,price_reduced")
+        .eq("apn", data["apn"])
+        .limit(1)
+        .execute()
+    )
     if existing.data:
+        row = existing.data[0]
         update = {key: data[key] for key in ("days_on_market", "last_list_price", "price_reduced")}
-        client.table("properties").update(update).eq("id", existing.data[0]["id"]).execute()
-        return existing.data[0]["id"]
+        dropped = is_price_drop(row.get("last_list_price"), data.get("last_list_price"))
+        count = row.get("price_drop_count")
+        count = count if type(count) is int and count >= 0 else 0
+        if dropped:
+            count += 1
+            logger.info(
+                "price_drop apn={} previous={} current={} count={}",
+                data["apn"],
+                row.get("last_list_price"),
+                data.get("last_list_price"),
+                count,
+            )
+        update["price_drop_count"] = count
+        update["price_reduced"] = bool(update.get("price_reduced")) or dropped or bool(row.get("price_reduced"))
+        client.table("properties").update(update).eq("id", row["id"]).execute()
+        return row["id"]
     return upsert_property(data)
 
 
