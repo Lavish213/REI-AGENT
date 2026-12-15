@@ -301,9 +301,17 @@ def update_lead_contact_attempt(lead_id: str) -> None:
 
 
 def insert_comp(data: dict) -> None:
+    from backend.comps.provenance import license_tier_for
+
+    payload = dict(data)
+    payload.setdefault("license_tier", license_tier_for(payload.get("source")))
     client = _get_client()
-    client.table("comps").insert(data).execute()
-    logger.debug("insert_comp property_id={}", data.get("subject_property_id"))
+    client.table("comps").insert(payload).execute()
+    logger.debug(
+        "insert_comp property_id={} license_tier={}",
+        payload.get("subject_property_id"),
+        payload.get("license_tier"),
+    )
 
 
 def get_comps_by_property(property_id: str) -> list[dict]:
@@ -2999,6 +3007,8 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             'comp_count': len(comparables), 'observed_at': retrieved, 'quote_authorized': False, 'offer_authorized': False,
         },
     }).eq('id', property_id).execute()
+    from backend.comps.provenance import license_tier_for
+
     rows = []
     for item in comparables:
         reference = str(item.get('id') or item.get('formattedAddress') or '')[:300]
@@ -3006,6 +3016,7 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             continue
         rows.append({
             'tenant_id': _tenant_id(), 'subject_property_id': property_id, 'source': 'rentcast', 'source_ref': reference, 'retrieved_at': retrieved,
+            'license_tier': license_tier_for('rentcast'),
             'comp_kind': 'listing', 'address': item.get('formattedAddress'), 'list_price_cents': cents(item.get('price')),
             'listing_status': item.get('status'), 'listing_type': item.get('listingType'),
             'listed_date': (item.get('listedDate') or '')[:10] or None, 'removed_date': (item.get('removedDate') or '')[:10] or None,
