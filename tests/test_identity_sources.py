@@ -3,7 +3,7 @@ from pathlib import Path
 
 from backend.evals.eval_cases import EVAL_CASES
 
-PROMPTS = sorted(Path("backend/voice/prompts").glob("*.md"))
+PROMPTS = sorted(Path("backend/voice/prompts").rglob("*.md"))
 PERSONA = re.compile(r"\b\d{2}\s*-?\s*(year|yr)s?\s*-?\s*old\b|\b\d{2}\s*yo\b|sounds? (consistently |like a )?(real )?human\b", re.I)
 
 
@@ -12,7 +12,7 @@ def test_every_prompt_file_is_checked():
 
 
 def test_no_prompt_file_gives_sophia_an_age_or_human_claim():
-    hits = [(path.name, line.strip()) for path in PROMPTS for line in path.read_text().splitlines() if PERSONA.search(line)]
+    hits = [(str(path), line.strip()) for path in PROMPTS for line in path.read_text().splitlines() if PERSONA.search(line)]
     assert hits == []
 
 

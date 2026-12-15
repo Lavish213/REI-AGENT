@@ -782,7 +782,7 @@ def insert_transcript_chunks(call_id: str, lead_id: str | None, chunks: list[dic
         }
         for c in chunks
     ]
-    client.table("transcript_chunks").insert(rows).execute()
+    client.table("transcript_chunks").upsert(rows, on_conflict="call_id,sequence_order").execute()
     logger.info("insert_transcript_chunks call_id={} count={}", call_id, len(rows))
 
 
