@@ -412,10 +412,13 @@ def _send_harness_email(run: dict) -> dict:
     return {"template": template, "sent": bool(sent), "markers": [first, second], "passed": bool(sent)}
 
 
-def _verified_caller_ids(client: httpx.Client) -> list[dict]:
-    response = client.get(f"{_laml_base()}/OutgoingCallerIds.json", params={"PageSize": 50}, auth=_auth(), timeout=20)
-    response.raise_for_status()
-    return response.json().get("outgoing_caller_ids") or []
+def _owner_numbers() -> list[dict]:
+    numbers = []
+    for name in ("OWNER_PHONE", "ALERT_PHONE"):
+        value = os.environ.get(name, "").strip()
+        if value.startswith("+") and value[1:].isdigit() and value not in numbers:
+            numbers.append(value)
+    return [{"phone_number": number} for number in numbers]
 
 
 def _place_voicemail(run: dict) -> dict:
@@ -433,7 +436,7 @@ def _place_voicemail(run: dict) -> dict:
     public_url = _public_url()
     with httpx.Client() as client:
         source = _resolve(_account_numbers(client), request.get("from_last4", ""))
-        target = _resolve(_verified_caller_ids(client), request.get("to_last4", ""))
+        target = _resolve(_owner_numbers(), request.get("to_last4", ""))
         if db.phone_is_do_not_call(target["phone_number"]):
             raise ValueError("Harness voicemail target is suppressed")
         response = client.post(f"{_laml_base()}/Calls.json", auth=_auth(), timeout=20, data={
