@@ -19,6 +19,7 @@ from backend.lib.db import (
 )
 from backend.alerts.formatter import format_change_alert
 from backend.scout.sources import may_create_leads
+from backend.scout.trustee_notices import run_trustee_notices
 from backend.scout.parser import parse_csv
 from backend.scout.scorer import score_properties
 from backend.alerts.formatter import format_lead_alert
@@ -188,6 +189,7 @@ def start_scheduler() -> None:
     schedule.every().day.at("07:30").do(_safe(run_eviction_scraper))
     schedule.every().day.at("07:00").do(_safe(run_crmls_scraper))
     schedule.every().day.at("08:00").do(_safe(run_daily_drip_triggers))
+    schedule.every().day.at("06:30").do(_safe(run_trustee_notices))
     _safe(run_scout)()
     while True:
         schedule.run_pending()

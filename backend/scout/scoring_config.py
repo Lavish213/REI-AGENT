@@ -1,4 +1,4 @@
-SCORE_VERSION = "motivation-2026-12-17.v1"
+SCORE_VERSION = "motivation-2026-12-17.v2"
 
 MOTIVATION_WEIGHTS = {
     "nts_filed": 65,
@@ -29,6 +29,8 @@ MOTIVATION_WEIGHTS = {
     "three_signals": 15,
     "on_3_lists": 20,
     "on_2_lists": 10,
+    "portfolio_owner": 15,
+    "high_land_ratio": 15,
 }
 
 LABELS = {
@@ -61,6 +63,8 @@ LABELS = {
     "on_3_lists": "On 3+ lead lists",
     "on_2_lists": "On 2 lead lists",
     "price_spread": "Asking well under ARV",
+    "portfolio_owner": "Owner holds several parcels",
+    "high_land_ratio": "Land is most of the value",
 }
 
 TOP_REASONS = 3

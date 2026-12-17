@@ -88,6 +88,14 @@ SOURCES = {
         "status": PENDING_ATTORNEY,
         "notes": "Valuation only, never outreach. Realtor.com terms restrict scraping.",
     },
+    "nots_newspaper": {
+        "name": "Published notices of trustee sale (legal notice pages)",
+        "url": "",
+        "data": "APN, sale date, unpaid balance, property address",
+        "uses": ("mail",),
+        "status": PENDING_ATTORNEY,
+        "notes": "Pages set in TRUSTEE_NOTICE_URLS. Buying from owners in foreclosure falls under Civil Code 1695 and 2945; confirm contract and outreach rules first.",
+    },
     "census_geocoder": {
         "name": "US Census Bureau geocoder",
         "url": "https://geocoding.geo.census.gov",

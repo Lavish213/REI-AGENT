@@ -22,6 +22,7 @@ Last checked: 2026-12-17. Change a status only in `sources.py`, then update this
 | `craigslist` | [Craigslist Stockton real estate by owner](https://stockton.craigslist.org) | post URL, title, asking price | mail | `pending_attorney` | Craigslist terms prohibit automated collection. |
 | `rss_price_reductions` | Configured listing RSS feeds | price reductions | none (valuation only) | `pending_attorney` | Feeds are set by environment; each feed needs its own terms check. |
 | `realtor_homeharvest` | [Realtor.com sold data via HomeHarvest](https://www.realtor.com) | sold comps for valuation only | none (valuation only) | `pending_attorney` | Valuation only, never outreach. Realtor.com terms restrict scraping. |
+| `nots_newspaper` | Published notices of trustee sale (legal notice pages) | APN, sale date, unpaid balance, property address | mail | `pending_attorney` | Pages set in TRUSTEE_NOTICE_URLS. Buying from owners in foreclosure falls under Civil Code 1695 and 2945; confirm contract and outreach rules first. |
 | `census_geocoder` | [US Census Bureau geocoder](https://geocoding.geo.census.gov) | latitude and longitude for an address | none (valuation only) | `approved` | Free public API; valuation only. |
 
 ## Questions for the attorney
@@ -31,4 +32,5 @@ Last checked: 2026-12-17. Change a status only in `sources.py`, then update this
 3. Unlawful detainer: given CCP 1161.2 masking, is any use allowed after the record unmasks?
 4. CRMLS: does our license allow contacting owners of expired or withdrawn listings?
 5. Craigslist and Realtor.com: is collecting public listing pages for internal use acceptable given their terms?
-6. Propwire lists: what consent do we need before calls and texts (DNC scrub, TCPA 1:1 consent rule)?
+6. Trustee sale notices: what do Civil Code 1695 (home equity sales) and 2945 (foreclosure consultants) require before we mail or buy from owners in foreclosure?
+7. Propwire lists: what consent do we need before calls and texts (DNC scrub, TCPA 1:1 consent rule)?

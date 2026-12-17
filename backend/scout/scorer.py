@@ -142,6 +142,12 @@ def motivation_components(prop: dict) -> list[dict]:
     elif signals == 3:
         keys.append("three_signals")
 
+    parcels = prop.get("owner_parcel_count")
+    if type(parcels) is int and parcels >= 2:
+        keys.append("portfolio_owner")
+    if prop.get("high_land_ratio") is True:
+        keys.append("high_land_ratio")
+
     stacking = _stacking_points(prop)
     if stacking:
         keys.append("on_3_lists" if stacking == MOTIVATION_WEIGHTS["on_3_lists"] else "on_2_lists")

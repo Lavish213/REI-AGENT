@@ -320,6 +320,24 @@ Less breakage than `social_scraper.py`. Check Craigslist's terms first. Low prio
 
 **d. Fix the eviction scraper bug** (party names saved as the address) or switch it off.
 
+**Built (a, b, d).**
+- a: `backend/scout/trustee_notices.py` parses notice text (APN, T.S. number, sale date,
+  unpaid balance, address), looks each APN up in sjmap, and saves the property as
+  `nts_filed` with `auction_date` and `lien_amount`, under source label
+  `nots_newspaper`. It runs daily at 06:30 on the pages listed in `TRUSTEE_NOTICE_URLS`
+  (comma-separated, https only) and does nothing until that is set. Still to do: find
+  which pages carry San Joaquin notices. Leads wait on the registry: `nots_newspaper`
+  is `pending_attorney` because of Civil Code 1695/2945.
+- b: `backend/scout/assessor_signals.py` adds `land_ratio`, `high_land_ratio` (≥ 70%)
+  and `owner_parcel_count` (sjmap count query by owner; public owners skipped) to
+  tax-auction parcels. Score weights: portfolio owner +15, high land ratio +15;
+  `score_version` is now `.v2`. `BELOW_MARKET_VALUE` is not built (needs area medians).
+- d: eviction candidates keep party names in `parties` and the case number in
+  `source_ref`; no address is invented.
+- c (Craigslist JSON) not built: the source is `pending_attorney`.
+
+Migration `20261220_assessor_signals.sql` must run before deploy.
+
 ---
 
 ## Step 8 — Source compliance registry (before turning on court sources)
