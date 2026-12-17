@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from loguru import logger
 import numpy as np
@@ -59,31 +59,75 @@ def get_comps(
     sqft: int | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
+    as_of: date | None = None,
 ) -> dict:
     """Sold comps within 1 mile over 180 days, priced on median $/sqft with outliers removed.
 
     With the subject's coordinates, sales within half a mile are preferred; then
     similar-size and recent (90-day) sales, each whenever at least three remain.
+    `as_of` prices the house as of a past day using only sales before it (backtests).
     """
-    if not _HH_AVAILABLE:
+    df = fetch_sold(address, city, state, as_of=as_of)
+    if df is None:
         return _fallback(sqft)
+    return estimate_from_sales(df, address=address, beds=beds, sqft=sqft,
+                               latitude=latitude, longitude=longitude, as_of=as_of)
 
+
+def fetch_sold(address: str, city: str, state: str, as_of: date | None = None):
+    """Sold sales around an address from Realtor.com, or None. With `as_of`, the window
+    reaches back far enough to cover SEARCH_PAST_DAYS before that day."""
+    if not _HH_AVAILABLE:
+        return None
+    past_days = SEARCH_PAST_DAYS
+    if as_of is not None:
+        past_days += max(0, (datetime.now(timezone.utc).date() - as_of).days)
     try:
         df = scrape_property(
             location=f"{address}, {city}, {state}",
             listing_type="sold",
-            past_days=SEARCH_PAST_DAYS,
+            past_days=past_days,
             radius=SEARCH_RADIUS_MILES,
         )
     except Exception as e:
         logger.error("homeharvest scrape_property failed city={} error={}", city, str(e))
-        return _fallback(sqft)
-
+        return None
     if df is None or df.empty or "sold_price" not in df.columns or "sqft" not in df.columns:
         logger.warning("homeharvest returned no results city={}", city)
-        return _fallback(sqft)
+        return None
+    return df
 
+
+def _reference_time(as_of: date | None) -> pd.Timestamp:
+    if as_of is None:
+        return pd.Timestamp(datetime.now(timezone.utc))
+    return pd.Timestamp(datetime(as_of.year, as_of.month, as_of.day, tzinfo=timezone.utc))
+
+
+def estimate_from_sales(
+    df,
+    *,
+    address: str,
+    beds: int | None,
+    sqft: int | None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    as_of: date | None = None,
+) -> dict:
+    """Price a house from a frame of sold sales. No network; `get_comps` and the
+    backtest both call this."""
+    if df is None or df.empty or "sold_price" not in df.columns or "sqft" not in df.columns:
+        return _fallback(sqft)
+    ref = _reference_time(as_of)
     df = df.copy()
+    if "last_sold_date" in df.columns:
+        df["_sold"] = pd.to_datetime(df["last_sold_date"], errors="coerce", utc=True)
+    else:
+        df["_sold"] = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns, UTC]")
+    if as_of is not None:
+        # Only sales a buyer could have known about that day; undated sales could leak.
+        window_start = ref - timedelta(days=SEARCH_PAST_DAYS)
+        df = df[df["_sold"].notna() & (df["_sold"] < ref) & (df["_sold"] >= window_start)]
     df["sold_price"] = pd.to_numeric(df["sold_price"], errors="coerce")
     df["sqft"] = pd.to_numeric(df["sqft"], errors="coerce")
     df = df[df["sold_price"].notna() & (df["sold_price"] > 0) & df["sqft"].notna() & (df["sqft"] > 0)]
@@ -118,11 +162,7 @@ def get_comps(
     if sqft and sqft > 0:
         df = _keep_if_enough(df, (df["sqft"] >= sqft * (1 - SQFT_BAND)) & (df["sqft"] <= sqft * (1 + SQFT_BAND)))
 
-    cutoff = pd.Timestamp(datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS))
-    if "last_sold_date" in df.columns:
-        df["_sold"] = pd.to_datetime(df["last_sold_date"], errors="coerce", utc=True)
-    else:
-        df["_sold"] = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns, UTC]")
+    cutoff = ref - timedelta(days=RECENT_DAYS)
     df = _keep_if_enough(df, df["_sold"].notna() & (df["_sold"] >= cutoff))
 
     df["ppsf"] = df["sold_price"] / df["sqft"]
