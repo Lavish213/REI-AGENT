@@ -59,6 +59,17 @@ def _tax_delinquent_years(prop: dict) -> int:
         return 0
 
 
+def _auction_upcoming(prop: dict) -> bool:
+    value = prop.get("auction_date")
+    if not value:
+        return False
+    try:
+        day = datetime.fromisoformat(str(value)[:10]).date()
+    except ValueError:
+        return False
+    return day >= datetime.now(timezone.utc).date()
+
+
 def _motivation_score(prop: dict) -> int:
     score = 0
     distress = prop.get("distress_type", "unknown")
@@ -85,6 +96,10 @@ def _motivation_score(prop: dict) -> int:
         score += 45
     elif tax_del_years in (1, 2):
         score += 30
+    elif tax_del:
+        score += 30
+    if _auction_upcoming(prop) and not nts:
+        score += 55
     if lien > 5000:
         score += 25
     if code_viol:
@@ -249,7 +264,7 @@ def _deal_score(prop: dict, arv: int | None) -> int:
     return min(score, 100)
 
 
-def calculate_distress_score(prop: dict) -> int:
+def calculate_distress_score(prop: dict, lookup_comps: bool = True) -> int:
     reason = _check_disqualifiers(prop)
     if reason:
         prop["deal_viable"] = False
@@ -266,7 +281,15 @@ def calculate_distress_score(prop: dict) -> int:
     prop["disqualified_reason"] = None
 
     motivation = _motivation_score(prop)
-    arv = _compute_arv(prop)
+    if lookup_comps:
+        arv = _compute_arv(prop)
+    else:
+        stored = prop.get("estimated_arv")
+        if isinstance(stored, int) and not isinstance(stored, bool) and stored > 0 and prop.get("arv_confidence") not in (None, "needs_comps"):
+            arv = stored
+        else:
+            arv = None
+            prop["arv_confidence"] = "needs_comps"
     deal = _deal_score(prop, arv)
     mao = max(0, int(arv * 0.70) - 2500000) if arv else None
     move_bonus = _move_score(prop)
@@ -300,9 +323,9 @@ def rescore_with_arv(row: dict, arv: int) -> dict:
     return {"deal_score": deal, "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)}
 
 
-def score_properties(properties: list[dict]) -> list[dict]:
+def score_properties(properties: list[dict], lookup_comps: bool = True) -> list[dict]:
     for prop in properties:
-        prop["distress_score"] = calculate_distress_score(prop)
+        prop["distress_score"] = calculate_distress_score(prop, lookup_comps)
     scored = sorted(properties, key=lambda p: p["distress_score"], reverse=True)
     logger.info(
         "score_properties total={} top_score={}",

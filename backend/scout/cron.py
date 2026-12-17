@@ -104,6 +104,64 @@ def run_scout() -> dict:
     return report
 
 
+TAX_LEAD_MIN_SCORE = int(os.environ.get("TAX_LEAD_MIN_SCORE", 55))
+
+
+def _merge_known_signals(prop: dict, known: dict | None) -> dict:
+    if not known:
+        return prop
+    merged = {key: value for key, value in known.items() if value is not None}
+    merged.update({key: value for key, value in prop.items() if value is not None})
+    return merged
+
+
+def run_tax_scraper() -> dict:
+    from backend.lib import db
+    from backend.scout.tax_scraper import scrape_tax_delinquent
+    report = {'status': 'ok', 'scraped': 0, 'upserted': 0, 'viable': 0, 'leads_confirmed': 0, 'record_errors': 0}
+    scraped = scrape_tax_delinquent()
+    report['scraped'] = len(scraped)
+    if not scraped:
+        report['status'] = 'empty'
+        logger.info('tax_scraper_run_result result={}', report)
+        return report
+    try:
+        known = db.get_properties_by_apns([prop['apn'] for prop in scraped])
+    except Exception as error:
+        known = {}
+        logger.warning('tax_scraper_known_lookup_failed type={}', type(error).__name__)
+    merged = [_merge_known_signals(prop, known.get(prop['apn'])) for prop in scraped]
+    for prop in score_properties(merged, lookup_comps=False):
+        try:
+            property_id = upsert_property(prop)
+            if not property_id or prop.get('id') != property_id:
+                raise RuntimeError('Property persistence unconfirmed')
+            report['upserted'] += 1
+            if not prop.get('deal_viable'):
+                continue
+            report['viable'] += 1
+            if prop['distress_score'] < TAX_LEAD_MIN_SCORE or get_lead_by_property(property_id):
+                continue
+            lead_id = insert_lead(property_id)
+            if not lead_id:
+                raise RuntimeError('Lead persistence unconfirmed')
+            report['leads_confirmed'] += 1
+        except Exception as error:
+            report['record_errors'] += 1
+            logger.warning('tax_scraper_record_failed type={}', type(error).__name__)
+            continue
+        if os.environ.get('REALESTATEAPI_KEY'):
+            try:
+                from backend.lib.batchdata import enrich_lead_realestateapi
+                enrich_lead_realestateapi(lead_id)
+            except Exception as error:
+                logger.warning('tax_scraper_enrichment_failed type={}', type(error).__name__)
+    if report['record_errors']:
+        report['status'] = 'partial'
+    logger.info('tax_scraper_run_result result={}', report)
+    return report
+
+
 def _safe(fn):
     def wrapped():
         try:

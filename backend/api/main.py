@@ -42,6 +42,14 @@ def _run_scout() -> None:
         logger.exception("scout_run failed error={}", str(e))
 
 
+def _run_tax_scraper() -> None:
+    try:
+        from backend.scout.cron import run_tax_scraper
+        run_tax_scraper()
+    except Exception as e:
+        logger.error("tax_scraper_run failed error_type={}", type(e).__name__)
+
+
 def _run_realtyapi_pricing() -> None:
     try:
         from backend.comps.realtyapi import run_scheduled
@@ -223,6 +231,17 @@ async def _application_lifespan(app: FastAPI):
         hour="7,12,17",
         minute="0",
         id="scout_run",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    outbound_scheduler.add_job(
+        _run_tax_scraper,
+        "cron",
+        day_of_week="mon",
+        hour="4",
+        minute="23",
+        id="tax_scraper",
         replace_existing=True,
         max_instances=1,
     )

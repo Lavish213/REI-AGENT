@@ -173,6 +173,21 @@ def get_new_properties_since(hours: int) -> list[dict]:
     return response.data
 
 
+PROPERTY_SIGNAL_COLUMNS = 'apn,free_and_clear,vacant,absentee_owner,equity_pct,estimated_equity,open_mortgage_balance,last_sale_date,last_sale_amount,ownership_months,years_owned,owner_mailing_state,property_type,land_use,pre_foreclosure,nod_date,nts_date,lien_amount,estimated_arv,arv_confidence'
+
+
+def get_properties_by_apns(apns: list[str]) -> dict[str, dict]:
+    found: dict[str, dict] = {}
+    unique = sorted({apn for apn in apns if isinstance(apn, str) and apn})
+    for start in range(0, len(unique), 200):
+        chunk = unique[start:start + 200]
+        rows = _get_client().table('properties').select(PROPERTY_SIGNAL_COLUMNS).in_('apn', chunk).execute().data or []
+        for row in rows:
+            if row.get('apn'):
+                found[row['apn']] = row
+    return found
+
+
 def insert_lead(property_id: str) -> str:
     tenant = os.environ.get('TENANT_ID', '00000000-0000-0000-0000-000000000001')
     result = _get_client().rpc('create_canonical_lead', {'p_tenant_id': tenant, 'p_property_id': property_id}).execute().data
