@@ -115,11 +115,13 @@ def run_backtest(subjects: list[dict], fetch, estimate, pause: float = 0.0) -> l
                          latitude=s["latitude"], longitude=s["longitude"], as_of=s["sold_on"])
         except Exception as error:
             r = {"arv_estimate": 0, "confidence": "ERROR", "error": type(error).__name__}
-        estimate_dollars = (r.get("arv_estimate") or 0) / 100
+        estimate_dollars = (r.get("typical_value") or r.get("arv_estimate") or 0) / 100
+        arv_dollars = (r.get("arv_estimate") or 0) / 100
         results.append({
             "address": s["address"], "city": s["city"], "sold_on": s["sold_on"].isoformat(),
             "sale_price": s["sale_price"], "estimate": estimate_dollars,
             "ratio": round(estimate_dollars / s["sale_price"], 3) if estimate_dollars else None,
+            "arv": arv_dollars, "arv_basis": r.get("arv_basis"),
             "confidence": r.get("confidence"), "comp_count": r.get("comp_count", 0),
             "median_distance_miles": r.get("median_distance_miles"),
         })

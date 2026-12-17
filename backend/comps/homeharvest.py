@@ -193,10 +193,23 @@ def estimate_from_sales(
 
     if sqft and sqft > 0:
         value_ppsf = scoring.weighted_median(zip(df["ppsf"].tolist(), weights))
-        arv_estimate = int(round(value_ppsf * sqft * 100))
+        typical_value = int(round(value_ppsf * sqft * 100))
     else:
         value_ppsf = df["ppsf"].median()
-        arv_estimate = int(round(scoring.weighted_median(zip(df["sold_price"].tolist(), weights)) * 100))
+        typical_value = int(round(scoring.weighted_median(zip(df["sold_price"].tolist(), weights)) * 100))
+
+    distressed = df["text"].map(scoring.has_distress_words).tolist() if "text" in df.columns else [False] * comp_count
+    finished = [(p, w) for p, w, bad in zip(df["ppsf"].tolist(), weights, distressed) if not bad]
+    renovated = scoring.renovated_range(finished) if sqft and sqft > 0 and not floors_relaxed else None
+    if renovated:
+        renovated_low = int(round(renovated[0] * sqft * 100))
+        renovated_high = int(round(renovated[1] * sqft * 100))
+        arv_estimate = max(renovated_low, typical_value)
+        arv_basis = "renovated"
+    else:
+        renovated_low = renovated_high = None
+        arv_estimate = typical_value
+        arv_basis = "median"
 
     if floors_relaxed or comp_count < MIN_COMPS:
         confidence = "LOW"
@@ -205,15 +218,19 @@ def estimate_from_sales(
     else:
         confidence = "MEDIUM"
 
-    distress_comps = int(df["text"].map(scoring.has_distress_words).sum()) if "text" in df.columns else 0
+    distress_comps = int(sum(distressed))
 
     logger.info(
-        "homeharvest comps address={} searched={} used={} excluded={} relaxed={} outliers={} ppsf={:.2f} arv={} confidence={}",
-        address, searched, comp_count, len(excluded), floors_relaxed, outliers_removed, value_ppsf, arv_estimate, confidence,
+        "homeharvest comps address={} searched={} used={} excluded={} relaxed={} outliers={} ppsf={:.2f} typical={} arv={} basis={} confidence={}",
+        address, searched, comp_count, len(excluded), floors_relaxed, outliers_removed, value_ppsf, typical_value, arv_estimate, arv_basis, confidence,
     )
 
     return {
         "arv_estimate": arv_estimate,
+        "arv_basis": arv_basis,
+        "typical_value": typical_value,
+        "renovated_low": renovated_low,
+        "renovated_high": renovated_high,
         "comp_count": comp_count,
         "price_per_sqft": int(round(value_ppsf * 100)),
         "confidence": confidence,
@@ -299,6 +316,10 @@ def _fallback(sqft: int | None) -> dict:
         "confidence": "NONE",
         "comp_range_low": 0,
         "comp_range_high": 0,
+        "arv_basis": None,
+        "typical_value": 0,
+        "renovated_low": None,
+        "renovated_high": None,
         "source": "fallback",
     }
 
@@ -315,6 +336,6 @@ def trigger_arv_computation(property_id: str, address: str, sqft: int | None = N
         if not result or str(result.get("confidence")).lower() not in {"medium", "high"} or not result.get("arv_estimate"):
             return
         arv = int(result["arv_estimate"])
-        update_property_arv(property_id, arv, max(0, (arv * 70 // 100) - 2500000), result["confidence"])
+        update_property_arv(property_id, arv, max(0, (arv * 70 // 100) - 2500000), result["confidence"], basis=result)
     except Exception as error:
         logger.warning("trigger_arv_computation failed property_id={} error={}", property_id, str(error))

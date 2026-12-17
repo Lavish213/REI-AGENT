@@ -211,6 +211,9 @@ def _compute_arv(prop: dict) -> int | None:
             prop["arv_confidence"] = result["confidence"]
             prop["comp_count"] = result["comp_count"]
             prop["price_per_sqft"] = result["price_per_sqft"]
+            prop["arv_basis"] = result.get("arv_basis")
+            prop["typical_value"] = result.get("typical_value") or None
+            prop["renovated_high"] = result.get("renovated_high")
             return result["arv_estimate"]
     except Exception as e:
         logger.warning("homeharvest arv lookup failed apn={} error={}", prop.get("apn"), str(e))

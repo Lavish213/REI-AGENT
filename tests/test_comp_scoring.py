@@ -82,3 +82,10 @@ def test_bulk_and_extreme_helpers():
 
 def test_recency_half_life_scales_with_window():
     assert scoring.recency_half_life(360) == 120
+
+
+def test_renovated_range_needs_five_and_takes_upper_quartile():
+    pairs = [(v, 1) for v in (180, 190, 200, 210, 220, 230, 240, 250)]
+    assert scoring.renovated_range(pairs) == (230, 250)
+    assert scoring.renovated_range(pairs[:4]) is None
+    assert scoring.renovated_range([(v, 0) for v, _ in pairs]) is None

@@ -184,7 +184,11 @@ def failed_floors(rows: list[dict]) -> str:
     return "; ".join(f"{r['factor']}: {r['detail']}" for r in rows if r["known"] and r["raw"] < r["floor"])
 
 
-def weighted_median(pairs) -> float | None:
+RENOVATED_LOW_Q, RENOVATED_HIGH_Q = 0.75, 0.90
+RENOVATED_MIN_COMPS = 5
+
+
+def weighted_percentile(pairs, q: float) -> float | None:
     items = sorted((v, w) for v, w in pairs if w > 0)
     total = sum(w for _, w in items)
     if total <= 0:
@@ -192,9 +196,24 @@ def weighted_median(pairs) -> float | None:
     running = 0.0
     for value, weight in items:
         running += weight
-        if running >= total / 2:
+        if running >= q * total:
             return value
     return items[-1][0]
+
+
+def weighted_median(pairs) -> float | None:
+    return weighted_percentile(pairs, 0.5)
+
+
+def renovated_range(pairs) -> tuple[float, float] | None:
+    pairs = [(v, w) for v, w in pairs if w > 0]
+    if len(pairs) < RENOVATED_MIN_COMPS:
+        return None
+    low = weighted_percentile(pairs, RENOVATED_LOW_Q)
+    high = weighted_percentile(pairs, RENOVATED_HIGH_Q)
+    if low is None or high is None:
+        return None
+    return low, high
 
 
 def bulk_sale_keys(sales: list[tuple[str, float]]) -> set[tuple[str, float]]:

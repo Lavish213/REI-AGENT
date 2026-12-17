@@ -40,7 +40,7 @@ def test_searches_one_mile_and_180_days(monkeypatch):
 def test_median_ppsf_prices_the_house(monkeypatch):
     rows = [sale(f'{i} A St', p, 1500) for i, p in enumerate([270000, 285000, 300000, 315000, 330000])]
     result, _ = run(monkeypatch, rows)
-    assert result['arv_estimate'] == 30000000
+    assert result['typical_value'] == 30000000
     assert result['price_per_sqft'] == 20000
     assert result['comp_count'] == 5
     assert result['confidence'] == 'MEDIUM'
@@ -197,3 +197,32 @@ def run_with(monkeypatch, rows, **subject):
     monkeypatch.setattr(homeharvest, '_HH_AVAILABLE', True)
     monkeypatch.setattr(homeharvest, 'scrape_property', lambda **k: pd.DataFrame(rows), raising=False)
     return homeharvest.get_comps('1 Subject St', 'Stockton', 'CA', 3, 2, 1500, **subject), None
+
+
+def test_five_comps_use_renovated_range_as_arv(monkeypatch):
+    rows = [sale(f'{i} A St', p, 1500) for i, p in enumerate([270000, 285000, 300000, 315000, 330000])]
+    result, _ = run(monkeypatch, rows)
+    assert result['arv_basis'] == 'renovated'
+    assert result['typical_value'] == 30000000
+    assert result['arv_estimate'] == result['renovated_low'] == 31500000
+    assert result['renovated_high'] == 33000000
+
+
+def test_fewer_than_five_comps_use_median(monkeypatch):
+    rows = [sale(f'{i} A St', p, 1500) for i, p in enumerate([280000, 300000, 320000])]
+    result, _ = run(monkeypatch, rows)
+    assert result['arv_basis'] == 'median' and result['renovated_low'] is None
+    assert result['arv_estimate'] == result['typical_value'] == 30000000
+
+
+def test_distressed_sales_stay_out_of_renovated_range(monkeypatch):
+    rows = [sale(f'{i} A St', p, 1500) for i, p in enumerate([285000, 290000, 300000, 305000])]
+    rows.append(dict(sale('9 Flip St', 330000, 1500), text='REO, sold as-is'))
+    result, _ = run(monkeypatch, rows)
+    assert result['distress_comps'] == 1 and result['arv_basis'] == 'median'
+
+
+def test_relaxed_floors_never_use_renovated_range(monkeypatch):
+    rows = [sale(f'{i} A St', 300000, 1500 + i * 600) for i in range(6)]
+    result, _ = run(monkeypatch, rows)
+    assert result['floors_relaxed'] is True and result['arv_basis'] == 'median'

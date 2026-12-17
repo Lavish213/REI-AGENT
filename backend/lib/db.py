@@ -327,12 +327,20 @@ def get_comps_by_property(property_id: str) -> list[dict]:
     return response.data
 
 
-def update_property_arv(property_id: str, arv: int, mao: int, confidence: str) -> None:
+def update_property_arv(property_id: str, arv: int, mao: int, confidence: str, basis: dict | None = None) -> None:
     require_price_cents("arv", arv)
     require_price_cents("mao", mao)
     if type(arv) is not int or type(mao) is not int or not 0 < arv <= 10**14 or not 0 <= mao <= 10**14:
         raise ValueError('Bounded diagnostic integer cents required')
-    _get_client().table('properties').update({'valuation_diagnostic': {'arv_cents': arv, 'screening_mao_cents': mao, 'confidence': str(confidence).lower(), 'method': 'unreviewed_ppsf_diagnostic', 'observed_at': datetime.now(timezone.utc).isoformat(), 'quote_authorized': False, 'offer_authorized': False}}).eq('id', property_id).execute()
+    diagnostic = {'arv_cents': arv, 'screening_mao_cents': mao, 'confidence': str(confidence).lower(), 'method': 'unreviewed_ppsf_diagnostic', 'observed_at': datetime.now(timezone.utc).isoformat(), 'quote_authorized': False, 'offer_authorized': False}
+    basis = basis or {}
+    if basis.get('arv_basis') in ('renovated', 'median'):
+        diagnostic['arv_basis'] = basis['arv_basis']
+    for key in ('typical_value', 'renovated_high'):
+        value = basis.get(key)
+        if type(value) is int and 0 < value <= 10**14:
+            diagnostic[f'{key}_cents'] = value
+    _get_client().table('properties').update({'valuation_diagnostic': diagnostic}).eq('id', property_id).execute()
 
 
 def get_active_drip_leads() -> list[dict]:

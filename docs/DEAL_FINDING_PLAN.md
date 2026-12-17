@@ -119,6 +119,15 @@ was understating ARV and making the system pass on real deals. Check with Step 4
 and after.
 **Effort:** half a day.
 
+**Built.** With 5+ comps passing the floors (and none of the fallback), the ARV is the
+similarity-weighted 75th percentile of $/sqft × sqft, and `renovated_high` is the 90th.
+Comps with distress words are left out of that range. Otherwise the ARV is the weighted
+median and `arv_basis = 'median'`. `typical_value` is always the median. The backtest
+compares `typical_value` with the sale price, and records the ARV alongside it.
+Migration `20261217_arv_basis.sql` adds `arv_basis`, `typical_value`, `renovated_high`
+(and `comp_count`, `price_per_sqft` if missing). **Run it before deploying**: the scorer
+now writes those fields.
+
 ---
 
 ## Step 3 — Confidence rings and a micro-market check
