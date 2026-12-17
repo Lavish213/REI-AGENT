@@ -390,3 +390,20 @@ About two weeks of engineering. Steps 0–6 need no new accounts or services.
 - Full CRM, buyer matching and direct mail (InsulaCRM, openhomeleads): useful later,
   when there are deals to sell.
 - Zillow and LoopNet scrapers: terms-of-service risk, and they duplicate HomeHarvest.
+
+
+## Follow-up: seller approach and tax weight (2026-12-17)
+
+Research notes: practitioners advise opening about the property and letting the owner
+raise their situation; California's Home Equity Sales Contract Act (Civ. Code 1695,
+including 1695.6 on misleading value statements) and the foreclosure-consultant law
+(2945) make value talk with owners in foreclosure the riskiest point.
+
+- `backend/voice/approach.py` turns a distress type into tone guidance. Sophia's call
+  context (preloader and context tracker) and the two SMS writers (`drip.py`,
+  `sophia_loop.py`) now get "Approach: Owner may be under financial pressure…" plus a rule
+  never to raise debts, taxes, foreclosure, court cases, deaths or family matters unless
+  the seller does. They no longer receive "Situation: pre-foreclosure" and the like.
+- For foreclosure types (pre-foreclosure, NOD, NTS), Sophia is told not to state a value,
+  price, offer or net, and the context tracker withholds ARV and MAO from her prompt.
+- Tax delinquent with no known year count now scores +15 (was 0). `score_version` v3.

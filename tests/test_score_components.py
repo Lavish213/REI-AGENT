@@ -38,9 +38,19 @@ def fixtures(n=400):
         }
 
 
-def test_component_totals_match_previous_scorer():
+CHANGED_SINCE_BASELINE = {'tax_delinquent_unknown_years'}
+
+
+def test_component_totals_match_previous_scorer_except_deliberate_changes():
     for prop in fixtures():
-        assert scorer._motivation_score(dict(prop)) == old._motivation_score(dict(prop)), prop
+        kept = [c for c in scorer.motivation_components(dict(prop)) if c['key'] not in CHANGED_SINCE_BASELINE]
+        assert min(sum(c['points'] for c in kept), 100) == old._motivation_score(dict(prop)), prop
+
+
+def test_tax_delinquent_without_years_now_scores():
+    assert scorer._motivation_score({'distress_type': 'tax_delinquent'}) == 15
+    assert scorer._motivation_score({'tax_delinquent_amount': 120000}) == 15
+    assert scorer._motivation_score({'distress_type': 'tax_delinquent', 'tax_year': 2022}) == 45
 
 
 def test_every_weight_has_a_label():

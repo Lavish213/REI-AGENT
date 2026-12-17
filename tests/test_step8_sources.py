@@ -90,7 +90,7 @@ def test_new_signals_score_and_bump_version():
     base = {'distress_type': 'absentee_owner'}
     assert scorer._motivation_score({**base, 'owner_parcel_count': 3, 'high_land_ratio': True}) == scorer._motivation_score(base) + 30
     assert scorer._motivation_score({**base, 'owner_parcel_count': 1}) == scorer._motivation_score(base)
-    assert SCORE_VERSION.endswith('.v2')
+    assert SCORE_VERSION.endswith('.v3')
 
 
 def test_nots_source_needs_attorney():

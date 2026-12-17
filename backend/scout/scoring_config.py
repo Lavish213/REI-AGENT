@@ -1,4 +1,4 @@
-SCORE_VERSION = "motivation-2026-12-17.v2"
+SCORE_VERSION = "motivation-2026-12-17.v3"
 
 MOTIVATION_WEIGHTS = {
     "nts_filed": 65,
@@ -6,6 +6,7 @@ MOTIVATION_WEIGHTS = {
     "notice_of_default": 55,
     "tax_delinquent_3y": 45,
     "tax_delinquent_1y": 30,
+    "tax_delinquent_unknown_years": 15,
     "liens_over_5k": 25,
     "code_violation": 18,
     "vacant": 42,
@@ -39,6 +40,7 @@ LABELS = {
     "notice_of_default": "Notice of default recorded",
     "tax_delinquent_3y": "Taxes unpaid 3+ years",
     "tax_delinquent_1y": "Taxes unpaid",
+    "tax_delinquent_unknown_years": "Taxes unpaid",
     "liens_over_5k": "Liens over $5,000",
     "code_violation": "Code violation",
     "vacant": "Vacant",

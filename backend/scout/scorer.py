@@ -94,6 +94,8 @@ def motivation_components(prop: dict) -> list[dict]:
         keys.append("tax_delinquent_3y")
     elif tax_del_years in (1, 2):
         keys.append("tax_delinquent_1y")
+    elif tax_del:
+        keys.append("tax_delinquent_unknown_years")
     if lien > 5000:
         keys.append("liens_over_5k")
     if code_viol:
