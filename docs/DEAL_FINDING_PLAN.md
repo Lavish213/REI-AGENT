@@ -278,6 +278,18 @@ Today `_motivation_score` returns one number. Change it to return components:
 
 **Effort:** 1 day.
 
+**Built.** Weights and labels live in `backend/scout/scoring_config.py`;
+`scorer.motivation_components` returns `{key, label, points}` and the motivation score
+is their capped sum. The scorer stores `score_components`, `score_reasons` (a big price
+spread leads, then the top components) and `score_version`. A regression test runs 400
+random properties through the old and new code and requires identical totals. Lead
+SMS alerts end with "Why: …". Migration `20261219_score_reasons.sql` must run before
+deploy. Not done: the dashboard and Sophia's call brief don't show the reasons yet.
+
+Found while testing: a property whose only signal is `distress_type = tax_delinquent`
+(no `tax_year`) gets 0 motivation points; tax delinquency only scores through the year
+count or combinations. Left unchanged so totals stay identical; worth a weight decision.
+
 ---
 
 ## Step 7 — New lead sources and signals

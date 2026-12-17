@@ -48,6 +48,9 @@ def format_lead_alert(prop: dict) -> str:
         f"{auction_str}\n"
         f"Owner: {owner}"
     )
+    reasons = [r for r in (prop.get("score_reasons") or []) if isinstance(r, str) and r]
+    if reasons:
+        message += "\nWhy: " + " · ".join(reasons[:3])
 
     logger.debug("format_lead_alert address={}", address)
     return message
