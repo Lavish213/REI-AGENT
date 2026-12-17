@@ -6,6 +6,8 @@ import httpx
 from bs4 import BeautifulSoup
 from loguru import logger
 
+from backend.scout.sources import may_create_leads
+
 from backend.lib.db import upsert_property, insert_lead, get_lead_by_property
 
 COURT_BASE = "https://www.sjcourts.org"
@@ -175,6 +177,10 @@ def upsert_court_lead(case: dict) -> Optional[str]:
         existing = get_lead_by_property(property_id)
         if existing:
             return existing["id"]
+
+        source_key = "court_divorce" if distress_type == "divorce" else "court_probate"
+        if not may_create_leads(source_key, would_have=f"lead for apn={apn}"):
+            return None
 
         lead_id = insert_lead(property_id)
         logger.info("insert_court_lead lead_id={} distress={}", lead_id, distress_type)

@@ -337,6 +337,16 @@ Less breakage than `social_scraper.py`. Check Craigslist's terms first. Low prio
 
 **Effort:** half a day plus the attorney's answers.
 
+**Built.** `backend/scout/sources.py` and `docs/SOURCE_REGISTRY.md` (a test keeps their
+statuses in step). Propwire CSVs, the county tax auction list, sjmap parcels and the
+Census geocoder are `approved`; CRMLS, court probate/divorce/eviction, Craigslist, RSS
+feeds and Realtor.com are `pending_attorney`. The court scraper no longer creates
+probate or divorce leads until its source is approved; it logs `source_not_approved`
+with the APN instead. The scout cron checks `csv_propwire` the same way. The other
+scrapers already write to the review queue (`save_source_candidate`,
+`persist_mls_candidate`) rather than creating leads. The registry ends with the
+questions to take to the attorney.
+
 ---
 
 ## Order and effort

@@ -18,6 +18,7 @@ from backend.lib.db import (
     list_delta,
 )
 from backend.alerts.formatter import format_change_alert
+from backend.scout.sources import may_create_leads
 from backend.scout.parser import parse_csv
 from backend.scout.scorer import score_properties
 from backend.alerts.formatter import format_lead_alert
@@ -120,6 +121,8 @@ def run_scout() -> dict:
             report['upserted'] += 1
             save_source(prop, property_id)
             existing_lead = get_lead_by_property(property_id)
+            if not existing_lead and not may_create_leads('csv_propwire', would_have=f"lead for apn={prop.get('apn')}"):
+                continue
             if existing_lead or prop['distress_score'] < MIN_ALERT_SCORE:
                 if existing_lead or prop['distress_score'] >= MIN_ALERT_SCORE // 2:
                     changed = send_change_alert(prop)
