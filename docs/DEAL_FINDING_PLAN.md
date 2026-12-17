@@ -156,6 +156,15 @@ Stockton) can't inflate the value.
 LOW sets `arv_confidence` but leaves `estimated_arv` empty.
 **Effort:** 1 day.
 
+**Built.** `scoring.confidence_tier` applies the rings to the final comp pool; tiers 4–5
+are HIGH, 3 MEDIUM, 1–2 LOW (`confidence_tier` is returned too). A result that fell back
+to relaxed floors is always tier 1. The anchor is the median $/sqft of the 8 nearest comps
+(no subdivision data from HomeHarvest); a comp more than 20% off it is excluded with the
+reason listed. Without coordinates there is no anchor and no tier above 1, so the old
+±25% trim still runs and the result is LOW. The scorer now discards LOW results and sets
+`arv_confidence = 'low_confidence'`. Geocoding (already in the scorer) is what makes
+MEDIUM/HIGH possible.
+
 ---
 
 ## Step 4 — Measure accuracy before trusting any of this

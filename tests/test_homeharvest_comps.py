@@ -43,7 +43,7 @@ def test_median_ppsf_prices_the_house(monkeypatch):
     assert result['typical_value'] == 30000000
     assert result['price_per_sqft'] == 20000
     assert result['comp_count'] == 5
-    assert result['confidence'] == 'MEDIUM'
+    assert result['confidence'] == 'LOW'
     assert result['near_only'] is False and result['median_distance_miles'] is None
 
 
@@ -69,13 +69,13 @@ def test_recent_sales_outweigh_older_ones(monkeypatch):
     result, _ = run(monkeypatch, rows)
     assert result['comp_count'] == 6 and result['recent_only'] is False
     assert result['arv_estimate'] == 30000000
-    assert result['confidence'] == 'MEDIUM'
+    assert result['confidence'] == 'LOW'
 
 
 def test_older_sales_used_when_too_few_recent(monkeypatch):
     rows = [sale('1 New St', 300000, 1500, days_ago=20)] + [sale(f'{i} Old St', 300000, 1500, days_ago=150) for i in range(3)]
     result, _ = run(monkeypatch, rows)
-    assert result['comp_count'] == 4 and result['recent_only'] is False and result['confidence'] == 'MEDIUM'
+    assert result['comp_count'] == 4 and result['recent_only'] is False and result['confidence'] == 'LOW'
 
 
 def test_similar_size_preferred_when_three_exist(monkeypatch):
@@ -147,7 +147,7 @@ def test_bad_subject_coordinates_ignored(monkeypatch):
     rows = [sale(f'{i} A St', 300000, 1500, miles=0.2) for i in range(5)]
     for coords in [(float('nan'), -121.0), (True, False), ('37.9', '-121.3')]:
         result, _ = run(monkeypatch, rows, coords=coords)
-        assert result['median_distance_miles'] is None and result['confidence'] == 'MEDIUM'
+        assert result['median_distance_miles'] is None and result['confidence'] == 'LOW'
 
 
 def test_comps_failing_a_floor_are_excluded(monkeypatch):
@@ -226,3 +226,25 @@ def test_relaxed_floors_never_use_renovated_range(monkeypatch):
     rows = [sale(f'{i} A St', 300000, 1500 + i * 600) for i in range(6)]
     result, _ = run(monkeypatch, rows)
     assert result['floors_relaxed'] is True and result['arv_basis'] == 'median'
+
+
+def test_tiers_follow_how_far_the_comps_are(monkeypatch):
+    close = [sale(f'{i} A St', 300000, 1500, miles=0.04 * (i + 1)) for i in range(5)]
+    mid = [sale(f'{i} B St', 300000, 1500, miles=0.3 + 0.03 * i) for i in range(5)]
+    far = [sale(f'{i} C St', 300000, 1500, miles=0.7 + 0.05 * i) for i in range(3)]
+    assert run(monkeypatch, close, coords=SUBJECT)[0]['confidence_tier'] == 5
+    assert run(monkeypatch, mid, coords=SUBJECT)[0]['confidence_tier'] == 4
+    result = run(monkeypatch, far, coords=SUBJECT)[0]
+    assert result['confidence_tier'] == 3 and result['confidence'] == 'MEDIUM'
+    beyond = [sale(f'{i} D St', 300000, 1500, miles=1.1 + 0.05 * i) for i in range(3)]
+    result = run(monkeypatch, beyond, coords=SUBJECT)[0]
+    assert result['confidence_tier'] == 2 and result['confidence'] == 'LOW'
+
+
+def test_comps_from_a_pricier_pocket_are_excluded(monkeypatch):
+    rows = [sale(f'{i} Home St', 300000, 1500, miles=0.1 + 0.02 * i) for i in range(6)]
+    rows += [sale(f'{i} Brookside Ct', 420000, 1500, miles=0.3) for i in range(3)]
+    result, _ = run(monkeypatch, rows, coords=SUBJECT)
+    assert result['market_anchor_ppsf'] == 20000
+    assert result['comp_count'] == 6 and result['typical_value'] == 30000000
+    assert any('outside 20%' in e['reason'] for e in result['excluded_examples'])

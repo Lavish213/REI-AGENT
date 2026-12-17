@@ -131,3 +131,10 @@ def test_failed_geocode_still_prices_without_distance(monkeypatch):
     scorer.calculate_distress_score(prop)
     assert seen['latitude'] is None and 'latitude' not in prop
     assert prop['estimated_arv'] == ARV
+
+
+def test_low_confidence_comps_never_become_the_arv(monkeypatch):
+    monkeypatch.setattr(homeharvest, 'get_comps', lambda **kw: {'arv_estimate': ARV, 'confidence': 'LOW', 'comp_count': 2, 'price_per_sqft': 28500})
+    prop = house()
+    assert scorer._compute_arv(prop) is None
+    assert prop['arv_confidence'] == 'low_confidence'

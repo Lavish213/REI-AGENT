@@ -89,3 +89,19 @@ def test_renovated_range_needs_five_and_takes_upper_quartile():
     assert scoring.renovated_range(pairs) == (230, 250)
     assert scoring.renovated_range(pairs[:4]) is None
     assert scoring.renovated_range([(v, 0) for v, _ in pairs]) is None
+
+
+def test_confidence_tier_rings():
+    assert scoring.confidence_tier([0.1] * 5) == 5
+    assert scoring.confidence_tier([0.4] * 5) == 4
+    assert scoring.confidence_tier([0.9] * 3) == 3
+    assert scoring.confidence_tier([1.4]) == 2
+    assert scoring.confidence_tier([None, float('nan')]) == 1
+
+
+def test_market_anchor_uses_eight_nearest():
+    pairs = [(0.1 * i, 200.0) for i in range(8)] + [(2.0, 900.0)] * 5
+    assert scoring.market_anchor(pairs) == 200.0
+    assert scoring.market_anchor([(None, 200.0)]) is None
+    assert scoring.in_market(235, 200) and not scoring.in_market(250, 200)
+    assert scoring.in_market(500, None)

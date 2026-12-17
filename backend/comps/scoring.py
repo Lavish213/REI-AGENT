@@ -231,3 +231,30 @@ def ppsf_extremes(values: list[float]) -> list[bool]:
     mid = median(clean)
     low, high = mid / PPSF_OUTLIER_MULTIPLE, mid * PPSF_OUTLIER_MULTIPLE
     return [not (_positive(v) and low <= v <= high) for v in values]
+
+
+MARKET_BAND = 0.20
+NEAREST_ANCHOR_N = 8
+CONFIDENCE_TIERS = ((5, 0.25, 5), (5, 0.5, 4), (3, 1.0, 3), (1, float("inf"), 2))
+TIER_LABELS = {5: "HIGH", 4: "HIGH", 3: "MEDIUM", 2: "LOW", 1: "LOW"}
+
+
+def market_anchor(pairs) -> float | None:
+    known = sorted((d, p) for d, p in pairs if _known(d) and _positive(p))
+    if not known:
+        return None
+    return median(p for _, p in known[:NEAREST_ANCHOR_N])
+
+
+def in_market(ppsf, anchor) -> bool:
+    if not _positive(anchor) or not _positive(ppsf):
+        return True
+    return abs(ppsf / anchor - 1) <= MARKET_BAND
+
+
+def confidence_tier(distances) -> int:
+    known = [d for d in distances if _known(d)]
+    for min_count, radius, tier in CONFIDENCE_TIERS:
+        if sum(1 for d in known if d <= radius) >= min_count:
+            return tier
+    return 1

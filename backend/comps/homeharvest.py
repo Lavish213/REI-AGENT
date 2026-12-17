@@ -165,11 +165,18 @@ def estimate_from_sales(
     window = SEARCH_PAST_DAYS
     scored = _score_frame(df, subject, scoring.recency_half_life(window))
     df["_similarity"] = [total for total, _, _ in scored]
+    anchor = scoring.market_anchor(zip(df["_miles"].tolist(), df["ppsf"].tolist())) if has_coords else None
+    df["_in_market"] = [scoring.in_market(v, anchor) for v in df["ppsf"].tolist()]
     df["_eligible"] = [ok for _, _, ok in scored]
     excluded = [
         {"address": _display(row), "reason": scoring.failed_floors(rows)}
         for (_, rows, ok), (_, row) in zip(scored, df.iterrows()) if not ok
     ]
+    excluded += [
+        {"address": _display(row), "reason": f"${row['ppsf']:.0f}/sqft is outside {scoring.MARKET_BAND:.0%} of the local ${anchor:.0f}/sqft"}
+        for (_, rows, ok), (_, row) in zip(scored, df.iterrows()) if ok and not row["_in_market"]
+    ]
+    df["_eligible"] = df["_eligible"] & df["_in_market"]
 
     floors_relaxed = int(df["_eligible"].sum()) < MIN_COMPS
     if not floors_relaxed:
@@ -179,7 +186,7 @@ def estimate_from_sales(
 
     median_ppsf = df["ppsf"].median()
     before_outliers = len(df)
-    if before_outliers >= MIN_COMPS:
+    if anchor is None and before_outliers >= MIN_COMPS:
         df = df[(df["ppsf"] - median_ppsf).abs() <= median_ppsf * OUTLIER_BAND]
     outliers_removed = before_outliers - len(df)
     if df.empty:
@@ -211,12 +218,8 @@ def estimate_from_sales(
         arv_estimate = typical_value
         arv_basis = "median"
 
-    if floors_relaxed or comp_count < MIN_COMPS:
-        confidence = "LOW"
-    elif comp_count >= 5 and recent_only and near_only:
-        confidence = "HIGH"
-    else:
-        confidence = "MEDIUM"
+    tier = 1 if floors_relaxed else scoring.confidence_tier(df["_miles"].tolist())
+    confidence = scoring.TIER_LABELS[tier]
 
     distress_comps = int(sum(distressed))
 
@@ -234,6 +237,8 @@ def estimate_from_sales(
         "comp_count": comp_count,
         "price_per_sqft": int(round(value_ppsf * 100)),
         "confidence": confidence,
+        "confidence_tier": tier,
+        "market_anchor_ppsf": int(round(anchor * 100)) if anchor else None,
         "comp_range_low": int(df["sold_price"].min() * 100),
         "comp_range_high": int(df["sold_price"].max() * 100),
         "outliers_removed": outliers_removed,
@@ -314,6 +319,7 @@ def _fallback(sqft: int | None) -> dict:
         "comp_count": 0,
         "price_per_sqft": 0,
         "confidence": "NONE",
+        "confidence_tier": 0,
         "comp_range_low": 0,
         "comp_range_high": 0,
         "arv_basis": None,

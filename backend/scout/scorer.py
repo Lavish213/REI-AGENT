@@ -8,6 +8,7 @@ SCORE_CREATE_LEAD = 50
 SCORE_DRIP_ONLY = 35
 
 REPAIR_ALLOWANCE_CENTS = 2500000
+TRUSTED_CONFIDENCE = {"MEDIUM", "HIGH"}
 
 _DISQUALIFY_TYPES = {
     "land", "lot", "vacant land", "acreage", "agricultural",
@@ -207,6 +208,9 @@ def _compute_arv(prop: dict) -> int | None:
             year_built=prop.get("year_built"),
             lot_sqft=prop.get("lot_sqft"),
         )
+        if result.get("arv_estimate") and result["arv_estimate"] > 0 and str(result.get("confidence")).upper() not in TRUSTED_CONFIDENCE:
+            prop["arv_confidence"] = "low_confidence"
+            return None
         if result.get("arv_estimate") and result["arv_estimate"] > 0:
             prop["arv_confidence"] = result["confidence"]
             prop["comp_count"] = result["comp_count"]
