@@ -14,6 +14,7 @@ def scout(monkeypatch):
     monkeypatch.setattr(cron, 'parse_csv', lambda _: [{'apn': '12345678', 'distress_score': 95, '_owner_phone': '+12095550100'}])
     monkeypatch.setattr(cron, 'score_properties', lambda rows: rows)
     monkeypatch.setattr(cron, 'get_property_by_apn', lambda apn: None)
+    monkeypatch.setattr(cron, 'record_property_source', lambda *a: None)
     monkeypatch.setattr(cron, 'MIN_ALERT_SCORE', 75)
     monkeypatch.setattr(cron, 'ALERT_PHONE', '+12095550200')
     def save(prop):

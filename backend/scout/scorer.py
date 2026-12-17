@@ -147,7 +147,20 @@ def _motivation_score(prop: dict) -> int:
     elif signals == 3:
         score += 15
 
+    score += _stacking_points(prop)
+
     return min(score, 100)
+
+
+def _stacking_points(prop: dict) -> int:
+    count = prop.get("source_count")
+    if isinstance(count, bool) or not isinstance(count, int):
+        return 0
+    if count >= 3:
+        return 20
+    if count == 2:
+        return 10
+    return 0
 
 
 def _move_score(prop: dict) -> int:

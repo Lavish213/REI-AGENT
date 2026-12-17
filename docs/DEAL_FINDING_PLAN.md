@@ -245,6 +245,16 @@ signal-combination bonus, which only counts flags within one record.
 **Alerts:** text the operator on `stacked` and `status_changed`, not only on new leads.
 **Effort:** 1 day.
 
+**Built.** Each CSV gets a label from its file name (`csv:tax_delinquent_2026-12`), from
+the scout cron and the upload endpoint alike. `merge_stored_rows` looks up the stored
+row and its labels, sets `source_count` and `last_delta`, and the label is saved to
+`property_sources` after the upsert. `status_changed` means the distress type or the list
+price changed. The stacking bonus goes into the motivation score. Change alerts
+(`format_change_alert`) go to the operator for properties that already have a lead or
+score at least half the alert threshold. Migration `20261218_property_sources.sql`
+must run before deploy. The MLS/court scrapers don't pass a label yet, so they don't
+count toward stacking.
+
 ---
 
 ## Step 6 — A score that explains itself

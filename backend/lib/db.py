@@ -157,6 +157,37 @@ def merge_with_stored(incoming: dict, stored: dict | None) -> dict:
     return merged
 
 
+def get_property_source_labels(property_id: str) -> set[str]:
+    if not property_id:
+        return set()
+    response = _get_client().table("property_sources").select("source_label").eq("property_id", property_id).execute()
+    return {row["source_label"] for row in (response.data or []) if row.get("source_label")}
+
+
+def record_property_source(property_id: str, source_label: str, distress_type: str | None) -> None:
+    if not property_id or not source_label:
+        return
+    _get_client().table("property_sources").upsert({
+        "property_id": property_id,
+        "source_label": source_label,
+        "distress_type": distress_type,
+        "last_seen_at": datetime.now(timezone.utc).isoformat(),
+    }, on_conflict="property_id,source_label").execute()
+
+
+def list_delta(stored: dict | None, incoming: dict, known_labels: set[str], label: str | None) -> str:
+    if not stored:
+        return "new"
+    if label and label not in known_labels:
+        return "stacked"
+    if incoming.get("distress_type") and incoming.get("distress_type") != stored.get("distress_type"):
+        return "status_changed"
+    new_price, old_price = incoming.get("last_list_price"), stored.get("last_list_price")
+    if isinstance(new_price, int) and isinstance(old_price, int) and new_price > 0 and new_price != old_price:
+        return "status_changed"
+    return "updated"
+
+
 def upsert_property(data: dict) -> str:
     payload = {
         key: value for key, value in data.items()

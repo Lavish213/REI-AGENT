@@ -83,13 +83,13 @@ async def trigger_comps(property_id: str):
     return {"property_id": property_id, **result, "comp_count": len(comps)}
 
 
-def _process_csv(csv_text: str, min_score: int, create_leads: bool) -> dict:
+def _process_csv(csv_text: str, min_score: int, create_leads: bool, source_label: str | None = None) -> dict:
     from backend.scout.parser import parse_csv
     from backend.scout.scorer import calculate_distress_score
     from backend.lib.db import insert_lead, get_lead_by_property
 
-    from backend.scout.cron import merge_stored_rows
-    properties = merge_stored_rows(parse_csv(io.StringIO(csv_text)))
+    from backend.scout.cron import merge_stored_rows, save_source
+    properties = merge_stored_rows(parse_csv(io.StringIO(csv_text)), source_label)
     logger.info("csv_upload parsed={}", len(properties))
 
     upserted = 0
@@ -105,6 +105,8 @@ def _process_csv(csv_text: str, min_score: int, create_leads: bool) -> dict:
 
             upsert_property(prop)
             upserted += 1
+            if prop.get("id"):
+                save_source(prop, prop["id"])
 
             if score < min_score:
                 skipped_score += 1
@@ -171,7 +173,8 @@ async def upload_properties_csv(
     except UnicodeDecodeError:
         csv_text = contents.decode("latin-1")
 
-    result = await run_in_threadpool(_process_csv, csv_text, min_score, create_leads)
+    from backend.scout.cron import source_label_for
+    result = await run_in_threadpool(_process_csv, csv_text, min_score, create_leads, source_label_for(file.filename))
     logger.info("csv_upload complete result={}", result)
     return {"success": True, **result}
 

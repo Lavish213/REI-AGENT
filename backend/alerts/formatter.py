@@ -53,6 +53,21 @@ def format_lead_alert(prop: dict) -> str:
     return message
 
 
+def format_change_alert(prop: dict) -> str:
+    delta = prop.get("last_delta")
+    heading = "STACKED" if delta == "stacked" else "CHANGED"
+    lists = prop.get("source_count") or 1
+    distress = (prop.get("distress_type") or "unknown").replace("_", " ").title()
+    message = (
+        f"{heading} {prop.get('distress_score', 0)}/100\n"
+        f"{prop.get('address', 'Unknown')} {prop.get('city', '')} {prop.get('zip', '')}\n"
+        f"{distress} | on {lists} list{'s' if lists != 1 else ''}\n"
+        f"ARV: {_dollars(prop.get('estimated_arv'))} | MAO: {_dollars(prop.get('mao'))}"
+    )
+    logger.debug("format_change_alert address={} delta={}", prop.get("address"), delta)
+    return message
+
+
 def format_walkthrough_confirmation(lead: dict, prop: dict, appointment_dt: datetime) -> str:
     address = prop.get("address", "Unknown")
     city = prop.get("city", "")

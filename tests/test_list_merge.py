@@ -114,7 +114,7 @@ def test_stronger_distress_type(current, incoming, expected):
 def test_lookup_failure_falls_back_to_incoming(monkeypatch):
     monkeypatch.setattr(cron, 'get_property_by_apn', lambda apn: (_ for _ in ()).throw(RuntimeError('db down')))
     rows = cron.merge_stored_rows([{'apn': '1', 'address': '1 A St'}])
-    assert rows == [{'apn': '1', 'address': '1 A St'}]
+    assert rows == [{'apn': '1', 'address': '1 A St', 'last_delta': 'new'}]
 
 
 def test_merge_drops_timestamps_and_keeps_private_keys():
