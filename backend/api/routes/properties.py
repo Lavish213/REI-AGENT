@@ -88,7 +88,8 @@ def _process_csv(csv_text: str, min_score: int, create_leads: bool) -> dict:
     from backend.scout.scorer import calculate_distress_score
     from backend.lib.db import insert_lead, get_lead_by_property
 
-    properties = parse_csv(io.StringIO(csv_text))
+    from backend.scout.cron import merge_stored_rows
+    properties = merge_stored_rows(parse_csv(io.StringIO(csv_text)))
     logger.info("csv_upload parsed={}", len(properties))
 
     upserted = 0

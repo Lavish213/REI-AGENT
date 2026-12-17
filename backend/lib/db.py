@@ -110,8 +110,68 @@ def require_price_cents(field: str, value) -> None:
         raise ValueError(f"{field} looks like dollars, not cents")
 
 
+# Most motivated first. When two lists disagree, the stronger type is kept.
+DISTRESS_RANK = (
+    "nts_filed", "pre_foreclosure", "notice_of_default", "tax_delinquent", "tax_lien",
+    "probate", "inherited", "estate", "divorce", "separation", "code_violation",
+    "eviction_filing", "vacant", "failed_listing", "price_reduction", "absentee_owner",
+    "free_and_clear", "fsbo",
+)
+# Fields a rescore may deliberately clear to null. Everything else keeps its stored value
+# when the incoming record has nothing for it.
+CLEARABLE_PROPERTY_FIELDS = frozenset({"disqualified_reason"})
+
+
+def _distress_rank(value) -> int:
+    if not isinstance(value, str) or not value or value == "unknown":
+        return -1
+    try:
+        return len(DISTRESS_RANK) - DISTRESS_RANK.index(value)
+    except ValueError:
+        return 0  # a type we haven't ranked still beats unknown
+
+
+def stronger_distress_type(current, incoming):
+    """The more urgent of two distress types; ties keep the current one."""
+    if current is None or _distress_rank(incoming) > _distress_rank(current):
+        return incoming
+    return current
+
+
+def _is_blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def get_property_by_apn(apn: str) -> dict | None:
+    if not apn:
+        return None
+    response = _get_client().table("properties").select("*").eq("apn", apn).limit(1).execute()
+    return response.data[0] if response.data else None
+
+
+def merge_with_stored(incoming: dict, stored: dict | None) -> dict:
+    """Stored row overlaid with every non-blank incoming value, so a list missing a
+    column never erases what an earlier list recorded. Underscore keys pass through."""
+    if not stored:
+        return dict(incoming)
+    merged = {k: v for k, v in stored.items() if k not in ("created_at", "updated_at")}
+    for key, value in incoming.items():
+        if key.startswith("_") or not _is_blank(value) or key in CLEARABLE_PROPERTY_FIELDS:
+            merged[key] = value
+    if "distress_type" in incoming:
+        merged["distress_type"] = stronger_distress_type(stored.get("distress_type"), incoming.get("distress_type"))
+    return merged
+
+
 def upsert_property(data: dict) -> str:
-    payload = {key: value for key, value in data.items() if not key.startswith("_")}
+    payload = {
+        key: value for key, value in data.items()
+        if not key.startswith("_") and (not _is_blank(value) or key in CLEARABLE_PROPERTY_FIELDS)
+    }
+    if payload.get("apn") and "distress_type" in payload:
+        stored = (_get_client().table("properties").select("distress_type").eq("apn", payload["apn"]).limit(1).execute().data or [None])[0]
+        if stored:
+            payload["distress_type"] = stronger_distress_type(stored.get("distress_type"), payload["distress_type"])
     for field in ("estimated_arv", "mao"):
         require_price_cents(field, payload.get(field))
     if payload.get("estimated_arv") is None:

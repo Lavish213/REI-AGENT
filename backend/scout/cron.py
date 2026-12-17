@@ -11,6 +11,8 @@ from backend.lib.db import (
     upsert_property,
     insert_lead,
     get_lead_by_property,
+    get_property_by_apn,
+    merge_with_stored,
 )
 from backend.scout.parser import parse_csv
 from backend.scout.scorer import score_properties
@@ -45,13 +47,27 @@ def _get_latest_csv() -> str | None:
     return os.path.join(DATA_DIR, csvs[0])
 
 
+def merge_stored_rows(rows: list[dict]) -> list[dict]:
+    """Lay each incoming row over what's already stored for its APN, so scoring sees
+    every list the property has been on and blanks never erase saved data."""
+    merged = []
+    for row in rows:
+        try:
+            stored = get_property_by_apn(row.get("apn")) if row.get("apn") else None
+        except Exception as error:
+            logger.warning("scout_stored_lookup_failed type={}", type(error).__name__)
+            stored = None
+        merged.append(merge_with_stored(row, stored))
+    return merged
+
+
 def run_scout() -> dict:
     from backend.lib import db
     report = {'status': 'ok', 'upserted': 0, 'leads_confirmed': 0, 'alerts_accepted': 0, 'alerts_failed': 0, 'record_errors': 0, 'contact_errors': 0}
     csv_path = _get_latest_csv()
     if not csv_path:
         return {**report, 'status': 'unconfigured'}
-    scored = score_properties(parse_csv(csv_path))
+    scored = score_properties(merge_stored_rows(parse_csv(csv_path)))
     if not scored:
         return {**report, 'status': 'empty'}
     for original in scored:
