@@ -250,8 +250,8 @@ The third is **not** simply a duplicate — `sophia/turn.py` imports
 | `scout/scorer.py` | 316 | `ADAPT` | Reconcile with Sophia-Agent's 285-line version |
 | `scout/parser.py` | 185 | `ADAPT` | Near-identical to Sophia-Agent's 186; diff and pick |
 | `scout/cron.py` | 172 | `HARDEN` | No heartbeat; failures invisible |
-| `scout/eviction_scraper.py` | 89 | `HARDEN` | CA CCP §1161.2 masks eviction records — confirm the source is lawful to use `[UNVERIFIED]` |
-| `scout/court_scraper.py` | 214 | `KEEP` | |
+| `scout/eviction_scraper.py` | — | `REMOVED` | Removed 2026-12-17: court search needs a CAPTCHA login; see MASTER_REFERENCE §9.11 |
+| `scout/court_scraper.py` | — | `REMOVED` | Removed 2026-12-17: matched cases to parcels by last name; see MASTER_REFERENCE §9.11 |
 | `scout/tax_scraper.py` | 166 | `KEEP` | |
 | `scout/crmls_scraper.py` | 193 | `KEEP` | |
 | `scout/cash_buyer_scraper.py` | 107 | `KEEP` | |
