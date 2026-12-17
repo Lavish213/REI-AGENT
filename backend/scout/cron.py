@@ -48,8 +48,6 @@ def _get_latest_csv() -> str | None:
 
 
 def merge_stored_rows(rows: list[dict]) -> list[dict]:
-    """Lay each incoming row over what's already stored for its APN, so scoring sees
-    every list the property has been on and blanks never erase saved data."""
     merged = []
     for row in rows:
         try:

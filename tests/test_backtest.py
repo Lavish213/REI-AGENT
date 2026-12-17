@@ -4,20 +4,18 @@ import pandas as pd
 import pytest
 
 from backend.comps import accuracy, homeharvest
-from scripts import backtest_comps
 
 
 def test_ratio_study_known_values():
-    # ratios 0.9, 1.0, 1.1, 1.2 -> median 1.05, mean |dev| 0.1 -> COD 9.5
     st = accuracy.ratio_study([(90, 100), (100, 100), (110, 100), (120, 100)])
     assert st['n'] == 4 and st['median_ratio'] == 1.05 and st['cod'] == 9.5
-    assert st['prd'] == 1.0  # equal prices: mean ratio == weighted mean
+    assert st['prd'] == 1.0
     assert st['within_10_pct'] == 0.75 and st['within_20_pct'] == 1.0
     assert st['meets'] == {'median_ratio': True, 'cod': True, 'prd': True}
 
 
 def test_prd_flags_cheap_houses_overvalued():
-    st = accuracy.ratio_study([(150, 100), (900, 1000)])  # cheap +50%, dear -10%
+    st = accuracy.ratio_study([(150, 100), (900, 1000)])
     assert st['prd'] > 1.03 and st['meets']['prd'] is False
 
 
@@ -46,8 +44,8 @@ def _sale(street, price, days_before_ref, ref):
 def test_as_of_uses_only_earlier_sales():
     ref = date(2026, 6, 1)
     rows = [_sale(f'{i} Old St', 300000, 30, ref) for i in range(3)]
-    rows += [_sale(f'{i} Later St', 600000, -10, ref) for i in range(3)]  # sold after ref: must not count
-    rows += [_sale('9 Ancient St', 100000, 400, ref)]  # before the 180-day window
+    rows += [_sale(f'{i} Later St', 600000, -10, ref) for i in range(3)]
+    rows += [_sale('9 Ancient St', 100000, 400, ref)]
     r = homeharvest.estimate_from_sales(pd.DataFrame(rows), address='1 Subject St', beds=3, sqft=1500, as_of=ref)
     assert r['comp_count'] == 3 and r['arv_estimate'] == 30000000
 
@@ -74,7 +72,7 @@ def test_subjects_from_frame_keeps_usable_sfr_sales():
         {'full_street_line': '3 A St', 'city': 'Stockton', 'sold_price': None, 'sqft': 1500, 'last_sold_date': '2026-10-01'},
         {'full_street_line': '4 A St', 'city': 'Stockton', 'sold_price': 300000, 'sqft': 1500, 'last_sold_date': None},
     ])
-    subs = backtest_comps.subjects_from_frame(df)
+    subs = accuracy.subjects_from_frame(df)
     assert [s['address'] for s in subs] == ['1 A St']
     assert subs[0]['sold_on'] == date(2026, 10, 1) and subs[0]['beds'] == 3
 
@@ -95,7 +93,7 @@ def test_run_backtest_prices_as_of_sale_day_and_survives_errors():
     def estimate(frame, **k):
         return {'arv_estimate': 33000000, 'confidence': 'MEDIUM', 'comp_count': 4}
 
-    out = backtest_comps.run_backtest(subjects, fetch, estimate)
+    out = accuracy.run_backtest(subjects, fetch, estimate)
     assert seen == [date(2026, 10, 1), date(2026, 10, 2)]
     assert out[0]['estimate'] == 330000 and out[0]['ratio'] == 1.1
     assert out[1]['confidence'] == 'ERROR' and out[1]['estimate'] == 0

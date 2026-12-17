@@ -1,8 +1,3 @@
-"""Free address -> latitude/longitude lookups through the US Census Bureau geocoder.
-
-No API key. One request per address; callers store the result on the property so
-each house is geocoded once.
-"""
 import math
 
 import httpx
@@ -12,7 +7,6 @@ CENSUS_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress
 BENCHMARK = "Public_AR_Current"
 TIMEOUT_SECONDS = 10.0
 
-# Rough box around California; anything outside it is a bad match for this business.
 _LAT_RANGE = (32.0, 42.5)
 _LON_RANGE = (-125.0, -114.0)
 
@@ -36,7 +30,6 @@ def _valid(lat, lon) -> bool:
 
 
 def geocode(address: str, city: str | None = None, state: str | None = "CA", zip_code: str | None = None) -> tuple[float, float] | None:
-    """Return (latitude, longitude) for a US address, or None if it can't be matched."""
     if not isinstance(address, str) or not address.strip():
         return None
     line = _one_line(address, city, state, zip_code)

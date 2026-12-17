@@ -163,6 +163,22 @@ same way: check it by hand against 10 known flips.
 **Needs:** realtor.com access, so it runs on Railway or a laptop, not in this sandbox.
 **Effort:** 1 day.
 
+**Built.** The logic is in `backend/comps/accuracy.py` (`ratio_study`, `summarize`,
+`subjects_from_frame`, `run_backtest`). The comps engine is split into `fetch_sold`
+(network) and `estimate_from_sales` (pure, with an `as_of` cutoff that drops sales on or
+after that day, and undated sales). Run from the repo root:
+
+```bash
+python scripts/backtest_comps.py --sample 300
+```
+
+```bash
+python scripts/backtest_comps.py --sample 50 --location "Stockton, CA"
+```
+
+It writes `docs/test-evidence/comps-backtest-<date>-<commit>.md` and `.json`. Keep the
+same `--seed` (default 7) for before/after runs so the same houses are tested.
+
 ---
 
 ## Step 5 — List stacking and change flags

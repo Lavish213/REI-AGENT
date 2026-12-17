@@ -1,17 +1,8 @@
-"""How close our values come to real sale prices.
-
-Ratio-study statistics as defined in the IAAO Standard on Ratio Studies (public
-definitions; written here from the formulas, not copied from any codebase):
-
-  ratio        = our value / actual sale price
-  median ratio = middle ratio; 1.00 means no overall bias
-  COD          = 100 x mean(|ratio - median|) / median; spread of errors, lower is better
-  PRD          = mean(ratio) / (sum(values) / sum(prices)); above 1 means cheap houses are
-                 overvalued relative to expensive ones, below 1 the reverse
-"""
+import time
 from statistics import mean, median
 
-# IAAO targets for older single-family homes.
+import pandas as pd
+
 TARGETS = {
     "median_ratio": (0.90, 1.10),
     "cod": (0.0, 15.0),
@@ -20,8 +11,6 @@ TARGETS = {
 
 
 def ratio_study(pairs: list[tuple[float, float]]) -> dict:
-    """pairs: (our_value, sale_price), both positive. Returns the statistics and
-    whether each meets its target; None statistics when there's nothing to measure."""
     clean = [(v, p) for v, p in pairs if _positive(v) and _positive(p)]
     if not clean:
         return {"n": 0, "median_ratio": None, "cod": None, "prd": None, "within_10_pct": None,
@@ -47,8 +36,6 @@ def _positive(x) -> bool:
 
 
 def summarize(results: list[dict]) -> dict:
-    """results: one dict per backtested sale with sale_price, estimate (0 = none) and
-    confidence. Returns coverage plus a ratio study overall and per confidence."""
     total = len(results)
     priced = [r for r in results if _positive(r.get("estimate"))]
     by_tier: dict[str, list] = {}
@@ -86,3 +73,56 @@ def _pct(x) -> str:
 
 def _flag(ok: bool) -> str:
     return " ✓" if ok else " ✗"
+
+
+SFR_STYLES = {"SINGLE_FAMILY", "SFR", "HOUSE", "RANCH", "COLONIAL", "TUDOR"}
+
+
+def _num(value):
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None
+
+
+def subjects_from_frame(df) -> list[dict]:
+    out = []
+    for row in df.to_dict("records"):
+        price, sqft = _num(row.get("sold_price")), _num(row.get("sqft"))
+        sold = pd.to_datetime(row.get("last_sold_date"), errors="coerce", utc=True)
+        style = str(row.get("style") or "").upper()
+        street = row.get("full_street_line") or row.get("street")
+        if not price or price <= 0 or not sqft or sqft <= 0 or pd.isna(sold) or not street or not row.get("city"):
+            continue
+        if style and style not in SFR_STYLES:
+            continue
+        out.append({
+            "address": street, "city": row["city"], "state": row.get("state") or "CA",
+            "beds": int(_num(row.get("beds"))) if _num(row.get("beds")) is not None else None,
+            "sqft": int(sqft), "sale_price": price, "sold_on": sold.date(),
+            "latitude": _num(row.get("latitude")), "longitude": _num(row.get("longitude")),
+        })
+    return out
+
+
+def run_backtest(subjects: list[dict], fetch, estimate, pause: float = 0.0) -> list[dict]:
+    results = []
+    for i, s in enumerate(subjects):
+        try:
+            frame = fetch(s["address"], s["city"], s["state"], as_of=s["sold_on"])
+            r = estimate(frame, address=s["address"], beds=s["beds"], sqft=s["sqft"],
+                         latitude=s["latitude"], longitude=s["longitude"], as_of=s["sold_on"])
+        except Exception as error:
+            r = {"arv_estimate": 0, "confidence": "ERROR", "error": type(error).__name__}
+        estimate_dollars = (r.get("arv_estimate") or 0) / 100
+        results.append({
+            "address": s["address"], "city": s["city"], "sold_on": s["sold_on"].isoformat(),
+            "sale_price": s["sale_price"], "estimate": estimate_dollars,
+            "ratio": round(estimate_dollars / s["sale_price"], 3) if estimate_dollars else None,
+            "confidence": r.get("confidence"), "comp_count": r.get("comp_count", 0),
+            "median_distance_miles": r.get("median_distance_miles"),
+        })
+        if pause and i < len(subjects) - 1:
+            time.sleep(pause)
+    return results

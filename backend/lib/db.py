@@ -110,15 +110,12 @@ def require_price_cents(field: str, value) -> None:
         raise ValueError(f"{field} looks like dollars, not cents")
 
 
-# Most motivated first. When two lists disagree, the stronger type is kept.
 DISTRESS_RANK = (
     "nts_filed", "pre_foreclosure", "notice_of_default", "tax_delinquent", "tax_lien",
     "probate", "inherited", "estate", "divorce", "separation", "code_violation",
     "eviction_filing", "vacant", "failed_listing", "price_reduction", "absentee_owner",
     "free_and_clear", "fsbo",
 )
-# Fields a rescore may deliberately clear to null. Everything else keeps its stored value
-# when the incoming record has nothing for it.
 CLEARABLE_PROPERTY_FIELDS = frozenset({"disqualified_reason"})
 
 
@@ -132,7 +129,6 @@ def _distress_rank(value) -> int:
 
 
 def stronger_distress_type(current, incoming):
-    """The more urgent of two distress types; ties keep the current one."""
     if current is None or _distress_rank(incoming) > _distress_rank(current):
         return incoming
     return current
@@ -150,8 +146,6 @@ def get_property_by_apn(apn: str) -> dict | None:
 
 
 def merge_with_stored(incoming: dict, stored: dict | None) -> dict:
-    """Stored row overlaid with every non-blank incoming value, so a list missing a
-    column never erases what an earlier list recorded. Underscore keys pass through."""
     if not stored:
         return dict(incoming)
     merged = {k: v for k, v in stored.items() if k not in ("created_at", "updated_at")}

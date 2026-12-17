@@ -33,7 +33,6 @@ def _coords_ok(lat, lon) -> bool:
 
 
 def _miles_from(df, lat: float, lon: float):
-    """Great-circle miles from the subject to each sale; NaN where a sale has no coordinates."""
     lat2 = np.radians(pd.to_numeric(df["latitude"], errors="coerce"))
     lon2 = np.radians(pd.to_numeric(df["longitude"], errors="coerce"))
     lat1, lon1 = np.radians(lat), np.radians(lon)
@@ -61,12 +60,6 @@ def get_comps(
     longitude: float | None = None,
     as_of: date | None = None,
 ) -> dict:
-    """Sold comps within 1 mile over 180 days, priced on median $/sqft with outliers removed.
-
-    With the subject's coordinates, sales within half a mile are preferred; then
-    similar-size and recent (90-day) sales, each whenever at least three remain.
-    `as_of` prices the house as of a past day using only sales before it (backtests).
-    """
     df = fetch_sold(address, city, state, as_of=as_of)
     if df is None:
         return _fallback(sqft)
@@ -75,8 +68,6 @@ def get_comps(
 
 
 def fetch_sold(address: str, city: str, state: str, as_of: date | None = None):
-    """Sold sales around an address from Realtor.com, or None. With `as_of`, the window
-    reaches back far enough to cover SEARCH_PAST_DAYS before that day."""
     if not _HH_AVAILABLE:
         return None
     past_days = SEARCH_PAST_DAYS
@@ -114,8 +105,6 @@ def estimate_from_sales(
     longitude: float | None = None,
     as_of: date | None = None,
 ) -> dict:
-    """Price a house from a frame of sold sales. No network; `get_comps` and the
-    backtest both call this."""
     if df is None or df.empty or "sold_price" not in df.columns or "sqft" not in df.columns:
         return _fallback(sqft)
     ref = _reference_time(as_of)
@@ -125,7 +114,6 @@ def estimate_from_sales(
     else:
         df["_sold"] = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns, UTC]")
     if as_of is not None:
-        # Only sales a buyer could have known about that day; undated sales could leak.
         window_start = ref - timedelta(days=SEARCH_PAST_DAYS)
         df = df[df["_sold"].notna() & (df["_sold"] < ref) & (df["_sold"] >= window_start)]
     df["sold_price"] = pd.to_numeric(df["sold_price"], errors="coerce")
@@ -156,7 +144,6 @@ def estimate_from_sales(
         df["_miles"] = _miles_from(df, latitude, longitude)
         has_coords = bool(df["_miles"].notna().any())
     if has_coords:
-        # Sales without coordinates stay in the pool; they just never count as near.
         df = _keep_if_enough(df, df["_miles"] <= NEAR_MILES)
 
     if sqft and sqft > 0:

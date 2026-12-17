@@ -189,7 +189,6 @@ def parse_csv(file_path: str) -> list[dict[str, Any]]:
                 "status": "new",
             }
 
-            # Only set when present, so a list without prices never blanks one the MLS scrapers saved.
             list_price = _to_cents(_find_value(normalized_row, FIELD_MAP["list_price"]))
             if list_price is not None and list_price > 0:
                 prop["last_list_price"] = list_price

@@ -6,8 +6,8 @@ import pytest
 from backend.comps import homeharvest
 
 
-SUBJECT = (37.9577, -121.2908)  # Stockton
-MILE_LAT = 1 / 69.0  # one mile north, in degrees of latitude
+SUBJECT = (37.9577, -121.2908)
+MILE_LAT = 1 / 69.0
 
 
 def sale(street, price, sqft, days_ago=30, beds=3, style='SINGLE_FAMILY', miles=None):
@@ -40,10 +40,10 @@ def test_searches_one_mile_and_180_days(monkeypatch):
 def test_median_ppsf_prices_the_house(monkeypatch):
     rows = [sale(f'{i} A St', p, 1500) for i, p in enumerate([270000, 285000, 300000, 315000, 330000])]
     result, _ = run(monkeypatch, rows)
-    assert result['arv_estimate'] == 30000000  # $200/sqft x 1500
+    assert result['arv_estimate'] == 30000000
     assert result['price_per_sqft'] == 20000
     assert result['comp_count'] == 5
-    assert result['confidence'] == 'MEDIUM'  # HIGH needs known distances
+    assert result['confidence'] == 'MEDIUM'
     assert result['near_only'] is False and result['median_distance_miles'] is None
 
 
@@ -69,7 +69,7 @@ def test_recent_sales_preferred_when_three_exist(monkeypatch):
     result, _ = run(monkeypatch, rows)
     assert result['comp_count'] == 3 and result['recent_only'] is True
     assert result['arv_estimate'] == 30000000
-    assert result['confidence'] == 'MEDIUM'  # three comps, not five
+    assert result['confidence'] == 'MEDIUM'
 
 
 def test_older_sales_used_when_too_few_recent(monkeypatch):

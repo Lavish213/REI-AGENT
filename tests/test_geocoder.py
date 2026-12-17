@@ -5,7 +5,6 @@ import pytest
 
 from backend.lib import geocoder
 
-# Shape of a real Census onelineaddress response, trimmed.
 MATCH = {'result': {'input': {}, 'addressMatches': [
     {'matchedAddress': '425 N EL DORADO ST, STOCKTON, CA, 95202', 'coordinates': {'x': -121.2918, 'y': 37.9561}}]}}
 
@@ -22,7 +21,6 @@ class Resp:
         return self.body
 
 
-# conftest stubs geocoder.geocode during every test; keep the real one from import time.
 REAL_GEOCODE = geocoder.geocode
 
 
@@ -52,7 +50,7 @@ def test_returns_lat_lon_and_sends_one_line_address(monkeypatch, real_geocode):
     None,
     {'result': {'addressMatches': ['junk']}},
     {'result': {'addressMatches': [{'coordinates': {'x': 'a', 'y': 'b'}}]}},
-    {'result': {'addressMatches': [{'coordinates': {'x': -74.0, 'y': 40.7}}]}},  # New York: outside California
+    {'result': {'addressMatches': [{'coordinates': {'x': -74.0, 'y': 40.7}}]}},
     {'result': {'addressMatches': [{'coordinates': {'x': True, 'y': False}}]}},
 ])
 def test_no_or_bad_match_is_none(monkeypatch, real_geocode, body):

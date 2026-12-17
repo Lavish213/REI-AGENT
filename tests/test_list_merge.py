@@ -67,8 +67,8 @@ def test_second_list_keeps_first_lists_data(client, monkeypatch):
     stored = client.store['12345678']
     assert stored['tax_delinquent_amount'] == 840000
     assert stored['equity_pct'] == 65 and stored['nod_date'] == '2026-10-01'
-    assert stored['distress_type'] == 'tax_lien'  # stronger than vacant
-    assert merged['tax_delinquent_amount'] == 840000  # scoring sees both lists
+    assert stored['distress_type'] == 'tax_lien'
+    assert merged['tax_delinquent_amount'] == 840000
 
 
 def test_blank_values_never_written(client):

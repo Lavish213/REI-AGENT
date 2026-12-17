@@ -1,7 +1,7 @@
 from backend.comps import homeharvest
 from backend.scout import scorer
 
-ARV = 40000000  # $400,000 in cents
+ARV = 40000000
 
 
 def house(**extra):
@@ -16,7 +16,6 @@ def comps(monkeypatch, arv=ARV):
 
 
 def test_spread_formula_subtracts_asking_and_repairs():
-    # (400k - 250k - 25k) / 400k = 31.25%
     assert scorer._price_spread_pct(house(last_list_price=25000000), ARV) == 31.2
 
 
@@ -42,7 +41,6 @@ def test_wide_spread_outranks_overpriced_listing():
 
 
 def test_deal_score_never_negative():
-    # $100k ARV earns no band points, so the -15 overpriced penalty would go below zero.
     bare = {'property_type': '', 'last_list_price': 9000000}
     assert scorer._deal_score(bare, 10000000) == 0
 

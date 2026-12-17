@@ -7,7 +7,6 @@ SCORE_HIGH_PRIORITY = 85
 SCORE_CREATE_LEAD = 50
 SCORE_DRIP_ONLY = 35
 
-# Flat repair allowance in cents, matching the MAO formula until real repair estimates exist.
 REPAIR_ALLOWANCE_CENTS = 2500000
 
 _DISQUALIFY_TYPES = {
@@ -177,7 +176,6 @@ def _move_score(prop: dict) -> int:
 
 
 def _coordinates(prop: dict) -> tuple[float | None, float | None]:
-    """Stored coordinates, else one Census geocode saved onto the property."""
     lat, lon = prop.get("latitude"), prop.get("longitude")
     if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and not isinstance(lat, bool) and not isinstance(lon, bool):
         return float(lat), float(lon)
@@ -227,7 +225,6 @@ def _asking_price(prop: dict) -> int | None:
 
 
 def _price_spread_pct(prop: dict, arv: int | None) -> float | None:
-    """(ARV - asking - repairs) / ARV as a percentage. None without both prices."""
     asking = _asking_price(prop)
     if isinstance(arv, bool) or not isinstance(arv, int) or arv <= 0 or asking is None:
         return None
