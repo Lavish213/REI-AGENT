@@ -4,6 +4,8 @@ from loguru import logger
 import numpy as np
 import pandas as pd
 
+from backend.comps import scoring
+
 try:
     from homeharvest import scrape_property
     _HH_AVAILABLE = True
@@ -17,7 +19,6 @@ SEARCH_PAST_DAYS = 180
 RECENT_DAYS = 90
 NEAR_MILES = 0.5
 OUTLIER_BAND = 0.25
-SQFT_BAND = 0.30
 MIN_COMPS = 3
 _SFR_STYLES = {"SINGLE_FAMILY", "SFR", "HOUSE", "RANCH", "COLONIAL", "TUDOR"}
 
@@ -59,12 +60,15 @@ def get_comps(
     latitude: float | None = None,
     longitude: float | None = None,
     as_of: date | None = None,
+    year_built: int | None = None,
+    lot_sqft: int | None = None,
 ) -> dict:
     df = fetch_sold(address, city, state, as_of=as_of)
     if df is None:
         return _fallback(sqft)
-    return estimate_from_sales(df, address=address, beds=beds, sqft=sqft,
-                               latitude=latitude, longitude=longitude, as_of=as_of)
+    return estimate_from_sales(df, address=address, beds=beds, sqft=sqft, baths=baths,
+                               latitude=latitude, longitude=longitude, as_of=as_of,
+                               year_built=year_built, lot_sqft=lot_sqft)
 
 
 def fetch_sold(address: str, city: str, state: str, as_of: date | None = None):
@@ -104,6 +108,9 @@ def estimate_from_sales(
     latitude: float | None = None,
     longitude: float | None = None,
     as_of: date | None = None,
+    baths: float | None = None,
+    year_built: int | None = None,
+    lot_sqft: int | None = None,
 ) -> dict:
     if df is None or df.empty or "sold_price" not in df.columns or "sqft" not in df.columns:
         return _fallback(sqft)
@@ -128,10 +135,17 @@ def estimate_from_sales(
 
     if beds is not None and "beds" in df.columns:
         beds_col = pd.to_numeric(df["beds"], errors="coerce")
-        df = df[beds_col.notna() & (beds_col >= beds - 1) & (beds_col <= beds + 1)]
+        unknown = beds_col.isna() | (beds_col <= 0)
+        df = df[unknown | ((beds_col >= beds - 1) & (beds_col <= beds + 1))]
 
     if "style" in df.columns:
         df = df[df["style"].isna() | df["style"].astype(str).str.upper().isin(_SFR_STYLES)]
+
+    df, bulk_removed = _drop_bulk_sales(df)
+    df["ppsf"] = df["sold_price"] / df["sqft"]
+    extremes = scoring.ppsf_extremes(df["ppsf"].tolist())
+    extreme_removed = sum(extremes)
+    df = df[[not flag for flag in extremes]]
 
     if df.empty:
         logger.warning("homeharvest: all comps filtered out address={}", address)
@@ -143,16 +157,26 @@ def estimate_from_sales(
     if has_coords:
         df["_miles"] = _miles_from(df, latitude, longitude)
         has_coords = bool(df["_miles"].notna().any())
+    if not has_coords:
+        df["_miles"] = np.nan
+
+    df["_days"] = (ref - df["_sold"]).dt.days
+    subject = {"sqft": sqft, "beds": beds, "baths": baths, "year_built": year_built, "lot_sqft": lot_sqft}
+    window = SEARCH_PAST_DAYS
+    scored = _score_frame(df, subject, scoring.recency_half_life(window))
+    df["_similarity"] = [total for total, _, _ in scored]
+    df["_eligible"] = [ok for _, _, ok in scored]
+    excluded = [
+        {"address": _display(row), "reason": scoring.failed_floors(rows)}
+        for (_, rows, ok), (_, row) in zip(scored, df.iterrows()) if not ok
+    ]
+
+    floors_relaxed = int(df["_eligible"].sum()) < MIN_COMPS
+    if not floors_relaxed:
+        df = df[df["_eligible"]]
     if has_coords:
         df = _keep_if_enough(df, df["_miles"] <= NEAR_MILES)
 
-    if sqft and sqft > 0:
-        df = _keep_if_enough(df, (df["sqft"] >= sqft * (1 - SQFT_BAND)) & (df["sqft"] <= sqft * (1 + SQFT_BAND)))
-
-    cutoff = ref - timedelta(days=RECENT_DAYS)
-    df = _keep_if_enough(df, df["_sold"].notna() & (df["_sold"] >= cutoff))
-
-    df["ppsf"] = df["sold_price"] / df["sqft"]
     median_ppsf = df["ppsf"].median()
     before_outliers = len(df)
     if before_outliers >= MIN_COMPS:
@@ -162,41 +186,109 @@ def estimate_from_sales(
         return _fallback(sqft)
 
     comp_count = len(df)
-    median_ppsf = df["ppsf"].median()
+    weights = df["_similarity"].clip(lower=1.0).tolist()
+    cutoff = ref - timedelta(days=RECENT_DAYS)
     recent_only = bool((df["_sold"].notna() & (df["_sold"] >= cutoff)).all())
     near_only = has_coords and bool((df["_miles"] <= NEAR_MILES).all())
 
     if sqft and sqft > 0:
-        arv_estimate = int(round(median_ppsf * sqft * 100))
+        value_ppsf = scoring.weighted_median(zip(df["ppsf"].tolist(), weights))
+        arv_estimate = int(round(value_ppsf * sqft * 100))
     else:
-        arv_estimate = int(round(df["sold_price"].median() * 100))
+        value_ppsf = df["ppsf"].median()
+        arv_estimate = int(round(scoring.weighted_median(zip(df["sold_price"].tolist(), weights)) * 100))
 
-    if comp_count >= 5 and recent_only and near_only:
-        confidence = "HIGH"
-    elif comp_count >= MIN_COMPS:
-        confidence = "MEDIUM"
-    else:
+    if floors_relaxed or comp_count < MIN_COMPS:
         confidence = "LOW"
+    elif comp_count >= 5 and recent_only and near_only:
+        confidence = "HIGH"
+    else:
+        confidence = "MEDIUM"
+
+    distress_comps = int(df["text"].map(scoring.has_distress_words).sum()) if "text" in df.columns else 0
 
     logger.info(
-        "homeharvest comps address={} searched={} used={} outliers={} recent_only={} ppsf={:.2f} arv={} confidence={}",
-        address, searched, comp_count, outliers_removed, recent_only, median_ppsf, arv_estimate, confidence,
+        "homeharvest comps address={} searched={} used={} excluded={} relaxed={} outliers={} ppsf={:.2f} arv={} confidence={}",
+        address, searched, comp_count, len(excluded), floors_relaxed, outliers_removed, value_ppsf, arv_estimate, confidence,
     )
 
     return {
         "arv_estimate": arv_estimate,
         "comp_count": comp_count,
-        "price_per_sqft": int(round(median_ppsf * 100)),
+        "price_per_sqft": int(round(value_ppsf * 100)),
         "confidence": confidence,
         "comp_range_low": int(df["sold_price"].min() * 100),
         "comp_range_high": int(df["sold_price"].max() * 100),
         "outliers_removed": outliers_removed,
+        "bulk_sales_removed": bulk_removed,
+        "extreme_ppsf_removed": extreme_removed,
+        "excluded_by_floors": len(excluded),
+        "excluded_examples": excluded[:5],
+        "floors_relaxed": floors_relaxed,
+        "average_similarity": round(float(df["_similarity"].mean()), 1),
+        "distress_comps": distress_comps,
         "recent_only": recent_only,
         "near_only": near_only,
         "median_distance_miles": _round_miles(df["_miles"].median()) if has_coords else None,
         "max_distance_miles": _round_miles(df["_miles"].max()) if has_coords else None,
         "source": "homeharvest",
     }
+
+
+def _num(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _comp_baths(row):
+    full, half = _num(row.get("full_baths")), _num(row.get("half_baths"))
+    if full is None and half is None:
+        return _num(row.get("baths"))
+    return (full or 0) + (half or 0) * 0.5
+
+
+def _score_frame(df, subject: dict, half_life: float) -> list[tuple]:
+    pool_median = df["ppsf"].median()
+    out = []
+    for _, row in df.iterrows():
+        comp = {
+            "sqft": _num(row.get("sqft")),
+            "beds": _num(row.get("beds")),
+            "baths": _comp_baths(row),
+            "year_built": _num(row.get("year_built")),
+            "lot_sqft": _num(row.get("lot_sqft")),
+            "garage": _num(row.get("parking_garage")),
+            "stories": _num(row.get("stories")),
+            "distance_mi": _num(row.get("_miles")),
+            "days_ago": _num(row.get("_days")),
+            "ppsf": _num(row.get("ppsf")),
+            "text": row.get("text"),
+        }
+        out.append(scoring.score_comp(subject, comp, pool_median, half_life))
+    return out
+
+
+def _display(row) -> str:
+    for col in ("full_street_line", "street"):
+        value = row.get(col)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _drop_bulk_sales(df):
+    col = "street" if "street" in df.columns else ("full_street_line" if "full_street_line" in df.columns else None)
+    if col is None:
+        return df, 0
+    keys = list(zip(df[col].map(_street_key), df["sold_price"]))
+    bulk = scoring.bulk_sale_keys(keys)
+    if not bulk:
+        return df, 0
+    keep = [key not in bulk for key in keys]
+    return df[keep], len(keep) - sum(keep)
 
 
 def _fallback(sqft: int | None) -> dict:
@@ -218,7 +310,8 @@ def trigger_arv_computation(property_id: str, address: str, sqft: int | None = N
         if not prop or not prop.get("city") or not prop.get("state"):
             return
         result = get_comps(address, prop["city"], prop["state"], prop.get("beds"), prop.get("baths"), sqft,
-                           latitude=prop.get("latitude"), longitude=prop.get("longitude"))
+                           latitude=prop.get("latitude"), longitude=prop.get("longitude"),
+                           year_built=prop.get("year_built"), lot_sqft=prop.get("lot_sqft"))
         if not result or str(result.get("confidence")).lower() not in {"medium", "high"} or not result.get("arv_estimate"):
             return
         arv = int(result["arv_estimate"])

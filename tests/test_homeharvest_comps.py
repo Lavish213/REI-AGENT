@@ -63,11 +63,11 @@ def test_subject_property_is_not_its_own_comp(monkeypatch):
     assert result['comp_count'] == 3 and result['arv_estimate'] == 30000000
 
 
-def test_recent_sales_preferred_when_three_exist(monkeypatch):
+def test_recent_sales_outweigh_older_ones(monkeypatch):
     rows = [sale(f'{i} New St', 300000, 1500, days_ago=20) for i in range(3)]
     rows += [sale(f'{i} Old St', 240000, 1500, days_ago=150) for i in range(3)]
     result, _ = run(monkeypatch, rows)
-    assert result['comp_count'] == 3 and result['recent_only'] is True
+    assert result['comp_count'] == 6 and result['recent_only'] is False
     assert result['arv_estimate'] == 30000000
     assert result['confidence'] == 'MEDIUM'
 
@@ -148,3 +148,52 @@ def test_bad_subject_coordinates_ignored(monkeypatch):
     for coords in [(float('nan'), -121.0), (True, False), ('37.9', '-121.3')]:
         result, _ = run(monkeypatch, rows, coords=coords)
         assert result['median_distance_miles'] is None and result['confidence'] == 'MEDIUM'
+
+
+def test_comps_failing_a_floor_are_excluded(monkeypatch):
+    rows = [dict(sale(f'{i} A St', 300000, 1500), year_built=1975) for i in range(3)]
+    rows.append(dict(sale('9 New Build St', 420000, 1500), year_built=2022))
+    result, _ = run_with(monkeypatch, rows, year_built=1975)
+    assert result['comp_count'] == 3 and result['excluded_by_floors'] == 1
+    assert 'Year built' in result['excluded_examples'][0]['reason']
+    assert result['floors_relaxed'] is False and result['arv_estimate'] == 30000000
+
+
+def test_too_few_eligible_relaxes_floors_and_stays_low(monkeypatch):
+    rows = [sale('2 A St', 300000, 1500), sale('3 A St', 300000, 2500), sale('4 A St', 300000, 2600)]
+    result, _ = run(monkeypatch, rows)
+    assert result['floors_relaxed'] is True and result['confidence'] == 'LOW'
+
+
+def test_bulk_sale_rows_are_dropped(monkeypatch):
+    rows = [sale(f'{i} A St', 300000 + i * 1000, 1500) for i in range(3)]
+    rows += [dict(sale('50 Tower St', 2000000, 1500), street='50 Tower St'), dict(sale('50 Tower St Unit 2', 2000000, 1500), street='50 Tower St')]
+    for row in rows[:3]:
+        row['street'] = row['full_street_line']
+    result, _ = run(monkeypatch, rows)
+    assert result['bulk_sales_removed'] == 2 and result['comp_count'] == 3
+
+
+def test_wild_price_per_sqft_rows_are_dropped(monkeypatch):
+    rows = [sale(f'{i} A St', 300000, 1500) for i in range(5)] + [sale('9 Typo St', 300000, 15)]
+    result, _ = run(monkeypatch, rows)
+    assert result['extreme_ppsf_removed'] == 1 and result['arv_estimate'] == 30000000
+
+
+def test_distressed_comps_count_less(monkeypatch):
+    rows = [dict(sale(f'{i} Fix St', 240000, 1500), text='Fixer upper, sold as-is') for i in range(2)]
+    rows += [dict(sale(f'{i} Nice St', 300000, 1500), text='Remodeled kitchen') for i in range(2)]
+    result, _ = run(monkeypatch, rows)
+    assert result['distress_comps'] == 2 and result['arv_estimate'] == 30000000
+
+
+def test_unknown_beds_are_scored_not_dropped(monkeypatch):
+    rows = [sale(f'{i} A St', 300000, 1500) for i in range(2)] + [sale('3 A St', 300000, 1500, beds=0)]
+    result, _ = run(monkeypatch, rows)
+    assert result['comp_count'] == 3
+
+
+def run_with(monkeypatch, rows, **subject):
+    monkeypatch.setattr(homeharvest, '_HH_AVAILABLE', True)
+    monkeypatch.setattr(homeharvest, 'scrape_property', lambda **k: pd.DataFrame(rows), raising=False)
+    return homeharvest.get_comps('1 Subject St', 'Stockton', 'CA', 3, 2, 1500, **subject), None

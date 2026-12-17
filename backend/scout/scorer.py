@@ -204,6 +204,8 @@ def _compute_arv(prop: dict) -> int | None:
             sqft=prop.get("sqft"),
             latitude=lat,
             longitude=lon,
+            year_built=prop.get("year_built"),
+            lot_sqft=prop.get("lot_sqft"),
         )
         if result.get("arv_estimate") and result["arv_estimate"] > 0:
             prop["arv_confidence"] = result["confidence"]

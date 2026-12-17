@@ -81,6 +81,22 @@ extra columns we need (`year_built`, `lot_sqft`, `text`, `style`), which HomeHar
 0.8.18 already returns.
 **Effort:** 2 days including tests.
 
+**Built.** `backend/comps/scoring.py` scores every comp on the factors above, with the
+distance-scaled floors; `estimate_from_sales` now prices on the similarity-weighted
+median of the comps that pass every floor. Differences from arv-mcp:
+- Property type is still a hard style filter before scoring (single-family only).
+- Pool, basement and subdivision are skipped: HomeHarvest's frame doesn't carry them.
+- Beds ±1 stays a pre-filter, but comps with 0 or missing beds are now scored instead of dropped.
+- Recency and size are weights and floors now, not "keep the 3 best" filters. Comps
+  within 0.5 mi are still preferred when at least 3 of them pass.
+- With fewer than 3 comps passing the floors, it falls back to all comps and marks the
+  result `floors_relaxed` with LOW confidence, so nothing is saved from it.
+- Extra distress words: REO, bank owned, short sale, foreclosure, probate sale, trust sale.
+
+New output fields: `excluded_by_floors`, `excluded_examples` (address + the failed
+floor), `floors_relaxed`, `average_similarity`, `distress_comps`, `bulk_sales_removed`,
+`extreme_ppsf_removed`. The license notice is in `docs/THIRD_PARTY_NOTICES.md`.
+
 ---
 
 ## Step 2 — Use the renovated range as ARV (affects every offer)
