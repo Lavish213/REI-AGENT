@@ -284,3 +284,53 @@ def test_sms_stop_and_help_refuse_targets_not_routed_here(monkeypatch):
     with pytest.raises(ValueError, match="Unknown"):
         harness._send_sms({"id": RUN, "request": {"from_last4": "0001", "to_last4": "0002", "body": "free text"}})
     poster.assert_not_called()
+
+
+def test_unmarked_call_matches_the_row_closest_to_its_own_end_and_uses_caller_status(monkeypatch):
+    placed = "2026-12-15T10:24:09+00:00"
+    run = {"id": RUN, "request": {"script": "silence"}, "result": {"placed_at": placed, "markers": ["yarrow", "falcon"], "call_status": "completed", "call_duration_seconds": 45}}
+    rows = [
+        {"id": "hangup", "transcript": "SOPHIA: Hey, this is Sophia.\nSELLER: Oh, sorry. Wrong number.", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:24:50+00:00"},
+        {"id": "silence", "transcript": "SOPHIA: Hey, this is Sophia.\nSOPHIA: Hey, still there?\nSOPHIA: No rush.", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:24:54+00:00"},
+        {"id": "earlier", "transcript": "SOPHIA: Hi.\nSOPHIA: Still there?", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:23:37+00:00"},
+    ]
+    monkeypatch.setattr("backend.lib.db.synthetic_inbound_calls_since", lambda since: rows)
+    monkeypatch.setattr("backend.lib.db.synthetic_call_markers_since", lambda since: {RUN: ["yarrow", "falcon"]})
+    grade = harness.grade_run(run)
+    assert grade["sophia_call_row"] == "silence"
+    assert grade["checks"]["call_completed"] and grade["checks"]["within_hard_limit"] and grade["passed"]
+
+
+def test_unmarked_call_skips_rows_carrying_another_runs_markers(monkeypatch):
+    placed = "2026-12-15T10:24:40+00:00"
+    run = {"id": RUN, "request": {"script": "early_hangup"}, "result": {"placed_at": placed, "markers": ["harbor", "juniper"], "call_status": "completed", "call_duration_seconds": 9}}
+    rows = [
+        {"id": "seller", "transcript": "SELLER: canyon dolphin", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:24:49+00:00"},
+        {"id": "mine", "transcript": "SOPHIA: Hey.\nSELLER: Wrong number.", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:24:51+00:00"},
+    ]
+    monkeypatch.setattr("backend.lib.db.synthetic_inbound_calls_since", lambda since: rows)
+    monkeypatch.setattr("backend.lib.db.synthetic_call_markers_since", lambda since: {RUN: ["harbor", "juniper"], OTHER: ["canyon", "dolphin"]})
+    assert harness.grade_run(run)["sophia_call_row"] == "mine"
+
+
+def test_marker_words_are_whole_words_and_not_inside_each_other():
+    assert "umber" not in harness.WORDS
+    assert not [(a, b) for a in harness.WORDS for b in harness.WORDS if a != b and a in b]
+
+
+def test_marker_inside_an_ordinary_word_is_not_leakage():
+    transcript = "SOPHIA: Understood, your number has been removed.\nSELLER: Test words cobalt walnut."
+    grade = harness.grade_transcript("stop_request", transcript, ["cobalt", "walnut"], ["umber", "ember"], True, "completed", 27)
+    assert grade["checks"]["no_cross_call_leakage"] and grade["passed"]
+
+
+def test_unmarked_call_is_not_skipped_for_an_ordinary_word(monkeypatch):
+    placed = "2026-12-15T10:42:07+00:00"
+    run = {"id": RUN, "request": {"script": "early_hangup"}, "result": {"placed_at": placed, "markers": ["kestrel", "apricot"], "call_status": "completed", "call_duration_seconds": 9}}
+    rows = [
+        {"id": "mine", "transcript": "SOPHIA: Hey.\nSELLER: Oh, sorry. Wrong number.", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:42:17+00:00"},
+        {"id": "silence", "transcript": "SOPHIA: Hey.\nSOPHIA: Still there?", "provider_status": None, "duration_seconds": 0, "created_at": "2026-12-15T10:42:32+00:00"},
+    ]
+    monkeypatch.setattr("backend.lib.db.synthetic_inbound_calls_since", lambda since: rows)
+    monkeypatch.setattr("backend.lib.db.synthetic_call_markers_since", lambda since: {RUN: ["kestrel", "apricot"], OTHER: ["umber", "ember"]})
+    assert harness.grade_run(run)["sophia_call_row"] == "mine"

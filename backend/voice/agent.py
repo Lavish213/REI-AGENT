@@ -874,13 +874,7 @@ async def _handle_call_end(
             )
 
         else:
-            call_id_db = await asyncio.to_thread(insert_call, {
-                "lead_id": None,
-                "signalwire_call_id": call_sid,
-                "direction": "inbound",
-                "transcript": transcript,
-                "call_disposition": disposition,
-            })
+            call_id_db = await _persist_unmatched_call(call_sid, transcript, disposition, derive_call_outcome(call_ctx))
 
         from backend.observability import trace_call_end
         trace_call_end(
@@ -961,6 +955,19 @@ async def _persist_call_result(
         await asyncio.to_thread(update_lead_for_disposition, lead["id"], disposition)
 
     return call_id_db
+
+
+async def _persist_unmatched_call(call_sid: str, transcript: str, disposition: str | None, outcome: str | None = None) -> str | None:
+    call_data = {
+        "lead_id": None,
+        "signalwire_call_id": call_sid,
+        "direction": "inbound",
+        "transcript": transcript,
+        "call_disposition": disposition,
+    }
+    if outcome in CALL_OUTCOMES:
+        call_data["call_outcome"] = outcome
+    return await asyncio.to_thread(insert_call, call_data)
 
 
 async def _run_qa_async(transcript: str, lead_id: str, call_sid: str) -> None:
