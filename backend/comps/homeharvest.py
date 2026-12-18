@@ -2,6 +2,8 @@ import time
 
 from loguru import logger
 
+from backend.lib.log_safety import error_type, pii_ref
+
 try:
     from homeharvest import scrape_property
     _HH_AVAILABLE = True
@@ -32,16 +34,16 @@ def _scrape_with_retry(location: str, sleep=time.sleep):
                 "homeharvest scrape attempt={}/{} failed location={} error={}",
                 attempt,
                 SCRAPE_ATTEMPTS,
-                location,
-                str(error),
+                pii_ref(location, "address"),
+                error_type(error),
             )
             if attempt < SCRAPE_ATTEMPTS:
                 sleep(SCRAPE_BACKOFF_SECONDS * attempt)
     logger.error(
         "homeharvest scrape_property failed after {} attempts location={} error={}",
         SCRAPE_ATTEMPTS,
-        location,
-        str(last_error),
+        pii_ref(location, "address"),
+        error_type(last_error) if last_error is not None else "none",
     )
     return _SCRAPE_FAILED
 
@@ -59,10 +61,11 @@ def get_comps(
 
     df = _scrape_with_retry(f"{address}, {city}, {state}")
     if df is _SCRAPE_FAILED:
+
         return _fallback(sqft)
 
     if df is None or df.empty:
-        logger.warning("homeharvest returned no results city={}", city)
+        logger.warning("homeharvest returned no results market={}", pii_ref(city, "city"))
         return _fallback(sqft)
 
     df = df.copy()
@@ -79,7 +82,7 @@ def get_comps(
         df = df[df["style"].str.upper().isin(sfr_styles) | df["style"].isna()]
 
     if df.empty:
-        logger.warning("homeharvest: all comps filtered out address={}", address)
+        logger.warning("homeharvest: all comps filtered out property={}", pii_ref(address, "address"))
         return _fallback(sqft)
 
     if "sold_price" not in df.columns:
@@ -118,8 +121,8 @@ def get_comps(
         return _fallback(sqft)
 
     logger.info(
-        "homeharvest comps address={} count={} ppsf={:.2f} arv={} confidence={}",
-        address,
+        "homeharvest comps property={} count={} ppsf={:.2f} arv={} confidence={}",
+        pii_ref(address, "address"),
         comp_count,
         avg_ppsf,
         arv_estimate,
