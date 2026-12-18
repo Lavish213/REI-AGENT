@@ -12,12 +12,36 @@ SCORE_DRIP_ONLY = 35
 REPAIR_ALLOWANCE_CENTS = 2500000
 TRUSTED_CONFIDENCE = {"MEDIUM", "HIGH"}
 
+VACANT_TAX_DELINQUENT_BONUS = MOTIVATION_WEIGHTS["vacant_tax_delinquent"]
+
+SCORER_READ_FIELDS = (
+    "vacant", "absentee_owner", "free_and_clear", "pre_foreclosure", "nts_date",
+    "nod_date", "tax_year", "tax_delinquent_amount", "lien_amount", "equity_pct",
+    "auction_date", "price_reduced", "price_drop_count", "days_on_market",
+    "years_owned", "ownership_months", "owner_mailing_state", "year_built",
+    "lot_sqft", "last_list_price", "source_count", "high_land_ratio",
+    "owner_parcel_count",
+)
+
+SCORER_FIELDS_WITHOUT_A_WRITER = ("tax_year", "ownership_months")
+
 _DISQUALIFY_TYPES = {
     "land", "lot", "vacant land", "acreage", "agricultural",
     "farm", "ranch", "commercial", "industrial", "mobile",
     "manufactured", "timeshare",
 }
 _DISQUALIFY_ADDRESS_TOKENS = {" lot ", " lots ", " acreage ", " land ", " parcel "}
+
+
+def _percent(value) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    if type(value) in (int, float):
+        return float(value)
+    try:
+        return float(str(value).strip().rstrip("%"))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _years_owned(prop: dict) -> float | None:
@@ -82,7 +106,7 @@ def motivation_components(prop: dict) -> list[dict]:
     lien = (prop.get("lien_amount") or 0) / 100
     code_viol = distress == "code_violation"
     mail_state = (prop.get("owner_mailing_state") or "").upper()
-    equity_pct = prop.get("equity_pct") or 0
+    equity_pct = _percent(prop.get("equity_pct"))
 
     if nts:
         keys.append("nts_filed")
@@ -124,6 +148,8 @@ def motivation_components(prop: dict) -> list[dict]:
         keys.append("vacant_free_and_clear")
     if absentee and tax_del:
         keys.append("absentee_tax_delinquent")
+    if vacant and tax_del:
+        keys.append("vacant_tax_delinquent")
     if pre_fc and equity_pct >= 50:
         keys.append("pre_foreclosure_high_equity")
     if tax_del and free_clear:
@@ -286,7 +312,7 @@ def _spread_points(spread_pct: float | None) -> int:
 
 def _deal_score(prop: dict, arv: int | None) -> int:
     score = _spread_points(_price_spread_pct(prop, arv))
-    equity_pct = prop.get("equity_pct") or 0
+    equity_pct = _percent(prop.get("equity_pct"))
     free_clear = bool(prop.get("free_and_clear")) or prop.get("distress_type") == "free_and_clear"
 
     if free_clear:
@@ -408,3 +434,28 @@ def score_properties(properties: list[dict]) -> list[dict]:
         scored[0]["distress_score"] if scored else 0,
     )
     return scored
+
+
+def score_breakdown(prop: dict) -> dict:
+    reason = _check_disqualifiers(prop)
+    if reason:
+        return {
+            "disqualified": True,
+            "disqualified_reason": reason,
+            "motivation": 0,
+            "deal": 0,
+            "move": 0,
+            "distress_score": 0,
+        }
+    motivation = _motivation_score(prop)
+    arv = prop.get("estimated_arv") if type(prop.get("estimated_arv")) is int else None
+    deal = _deal_score(prop, arv)
+    move = _move_score(prop)
+    return {
+        "disqualified": False,
+        "disqualified_reason": None,
+        "motivation": motivation,
+        "deal": deal,
+        "move": move,
+        "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move * 0.1), 100),
+    }

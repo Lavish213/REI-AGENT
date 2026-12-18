@@ -6,6 +6,8 @@ from datetime import datetime
 
 from loguru import logger
 
+from backend.lib.log_safety import error_type, pii_ref
+
 
 @dataclass
 class ComplianceResult:
@@ -28,15 +30,23 @@ def _check_dnc(phone: str) -> bool:
         from backend.lib.db import phone_is_do_not_call
         return phone_is_do_not_call(phone)
     except Exception as e:
-        logger.warning("dnc_check failed phone={} error={}", phone, str(e))
+        logger.warning("dnc_check failed contact={} error_type={}", pii_ref(phone, "phone"), error_type(e))
         raise RuntimeError("DNC verification unavailable") from e
 
 
 class ComplianceEngine:
     def check_call_allowed(self, lead_id: str) -> ComplianceResult:
         try:
-            from backend.lib.db import get_lead_with_property, local_lead_reply_hold, provider_email_opted_out
+            from backend.lib.db import TenantConfigurationError, configured_tenant_id, get_lead_with_property, is_uuid, local_lead_reply_hold, provider_email_opted_out
 
+            if not is_uuid(lead_id):
+                logger.warning("compliance_check rejected malformed lead identifier")
+                return ComplianceResult(allowed=False, reason="invalid_lead_id")
+            try:
+                configured_tenant_id()
+            except TenantConfigurationError:
+                logger.error("compliance_check blocked tenant configuration invalid")
+                return ComplianceResult(allowed=False, reason="tenant_misconfigured")
             lead = get_lead_with_property(lead_id)
             if not lead:
                 return ComplianceResult(allowed=False, reason="lead_not_found")
@@ -51,11 +61,11 @@ class ComplianceEngine:
             if isinstance(phones, list):
                 for phone in phones:
                     if phone and _check_dnc(str(phone)):
-                        logger.info("dnc_match lead_id={} phone={}", lead_id, phone)
+                        logger.info("dnc_match lead_id={} contact={}", lead_id, pii_ref(phone, "phone"))
                         return ComplianceResult(allowed=False, reason="dnc_list_match")
             return ComplianceResult(allowed=True, reason="ok")
         except Exception as e:
-            logger.exception("compliance_check failed lead_id={} error={}", lead_id, str(e))
+            logger.error("compliance_check failed lead_id={} error_type={}", lead_id, error_type(e))
             return ComplianceResult(allowed=False, reason="compliance_unavailable")
 
     def handle_opt_out(
@@ -112,8 +122,16 @@ class ComplianceEngine:
 
     def check_sms_allowed(self, lead_id: str) -> ComplianceResult:
         try:
-            from backend.lib.db import get_lead_with_property, local_lead_reply_hold, provider_email_opted_out
+            from backend.lib.db import TenantConfigurationError, configured_tenant_id, get_lead_with_property, is_uuid, local_lead_reply_hold, provider_email_opted_out
 
+            if not is_uuid(lead_id):
+                logger.warning("sms_compliance_check rejected malformed lead identifier")
+                return ComplianceResult(allowed=False, reason="invalid_lead_id")
+            try:
+                configured_tenant_id()
+            except TenantConfigurationError:
+                logger.error("sms_compliance_check blocked tenant configuration invalid")
+                return ComplianceResult(allowed=False, reason="tenant_misconfigured")
             lead = get_lead_with_property(lead_id)
             if not lead:
                 return ComplianceResult(allowed=False, reason="lead_not_found")

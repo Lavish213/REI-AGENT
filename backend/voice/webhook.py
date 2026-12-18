@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request, Response, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from loguru import logger
+from backend.lib.log_safety import error_type, pii_ref
 
 
 router = APIRouter()
@@ -86,20 +87,20 @@ async def _preload_and_store(
         logger.info(
             "voice_preload_complete "
             "call_sid={} "
-            "phone={} "
+            "contact={} "
             "boss_mode={}",
             call_sid,
-            caller_phone,
+            pii_ref(caller_phone, "phone"),
             boss_mode,
         )
 
     except Exception as e:
-        logger.exception(
+        logger.error(
             "voice_preload_failed "
             "call_sid={} "
-            "error={}",
+            "error_type={}",
             call_sid,
-            str(e),
+            error_type(e),
         )
 
         if not hasattr(app.state, "call_contexts"):
@@ -297,6 +298,14 @@ async def handle_call_status(
             duration,
         )
 
+        contexts = getattr(
+            request.app.state,
+            "call_contexts",
+            {},
+        )
+
+        context_lead = getattr(contexts.get(call_sid), "lead_id", None)
+
         if call_status in {
             "completed",
             "failed",
@@ -304,11 +313,6 @@ async def handle_call_status(
             "no-answer",
             "canceled",
         }:
-            contexts = getattr(
-                request.app.state,
-                "call_contexts",
-                {},
-            )
 
             removed = contexts.pop(call_sid, None)
 
@@ -318,6 +322,17 @@ async def handle_call_status(
                 "removed={}",
                 call_sid,
                 bool(removed),
+            )
+
+        from backend.lib.db import CALL_STATUSES, is_uuid, record_call_lifecycle
+        if call_status in CALL_STATUSES and call_sid:
+            await run_in_threadpool(
+                record_call_lifecycle,
+                context_lead if is_uuid(context_lead) else None,
+                call_sid,
+                "inbound",
+                call_status,
+                int(duration) if duration.isdigit() else 0,
             )
 
         return PlainTextResponse(

@@ -132,7 +132,7 @@ def test_scheduler_isolates_failing_scout_jobs_and_continues(monkeypatch):
     monkeypatch.setattr(cron, 'run_scout', failing('scout'))
     monkeypatch.setattr(cron, 'run_expired_scraper', failing('expired'))
     for name in ('run_rss_scraper', 'run_social_scraper', 'run_eviction_scraper',
-                 'run_crmls_scraper', 'run_daily_drip_triggers', 'run_trustee_notices'):
+                 'run_crmls_scraper', 'run_tax_scraper', 'run_daily_drip_triggers', 'run_trustee_notices'):
         monkeypatch.setattr(cron, name, succeeding(name))
     class EndScheduler(Exception):
         pass
@@ -149,5 +149,5 @@ def test_scheduler_isolates_failing_scout_jobs_and_continues(monkeypatch):
     assert calls.count('scout') == 2  # startup plus scheduled invocation
     assert calls.count('expired') == 1
     for name in ('run_rss_scraper', 'run_social_scraper', 'run_eviction_scraper',
-                 'run_crmls_scraper', 'run_daily_drip_triggers', 'run_trustee_notices'):
+                 'run_crmls_scraper', 'run_tax_scraper', 'run_daily_drip_triggers', 'run_trustee_notices'):
         assert calls.count(name) == 1

@@ -1,3 +1,4 @@
+import time
 from datetime import date, datetime, timedelta, timezone
 
 from loguru import logger
@@ -5,6 +6,8 @@ import numpy as np
 import pandas as pd
 
 from backend.comps import scoring
+
+from backend.lib.log_safety import error_type, pii_ref
 
 try:
     from homeharvest import scrape_property
@@ -50,6 +53,78 @@ def _keep_if_enough(df, mask):
     return narrowed if len(narrowed) >= MIN_COMPS else df
 
 
+SCRAPE_ATTEMPTS = 3
+SCRAPE_BACKOFF_SECONDS = 1.0
+
+_SCRAPE_FAILED = object()
+
+
+def _scrape_with_retry(location: str, sleep=time.sleep):
+    last_error = None
+    for attempt in range(1, SCRAPE_ATTEMPTS + 1):
+        try:
+            return scrape_property(
+                location=location,
+                listing_type="sold",
+                past_days=90,
+                radius=0.5,
+            )
+        except Exception as error:
+            last_error = error
+            logger.warning(
+                "homeharvest scrape attempt={}/{} failed location={} error={}",
+                attempt,
+                SCRAPE_ATTEMPTS,
+                pii_ref(location, "address"),
+                error_type(error),
+            )
+            if attempt < SCRAPE_ATTEMPTS:
+                sleep(SCRAPE_BACKOFF_SECONDS * attempt)
+    logger.error(
+        "homeharvest scrape_property failed after {} attempts location={} error={}",
+        SCRAPE_ATTEMPTS,
+        pii_ref(location, "address"),
+        error_type(last_error) if last_error is not None else "none",
+    )
+    return _SCRAPE_FAILED
+
+
+SCRAPE_ATTEMPTS = 3
+SCRAPE_BACKOFF_SECONDS = 1.0
+
+_SCRAPE_FAILED = object()
+
+
+def _scrape_with_retry(location: str, past_days: int = SEARCH_PAST_DAYS, sleep=time.sleep):
+    last_error = None
+    for attempt in range(1, SCRAPE_ATTEMPTS + 1):
+        try:
+            return scrape_property(
+                location=location,
+                listing_type="sold",
+                past_days=past_days,
+                radius=SEARCH_RADIUS_MILES,
+            )
+        except Exception as error:
+            last_error = error
+            logger.warning(
+                "homeharvest scrape attempt={}/{} failed location={} error={}",
+                attempt,
+                SCRAPE_ATTEMPTS,
+                pii_ref(location, "address"),
+                error_type(error),
+            )
+            if attempt < SCRAPE_ATTEMPTS:
+                sleep(SCRAPE_BACKOFF_SECONDS * attempt)
+    logger.error(
+        "homeharvest scrape_property failed after {} attempts location={} error={}",
+        SCRAPE_ATTEMPTS,
+        pii_ref(location, "address"),
+        error_type(last_error) if last_error is not None else "none",
+    )
+    return _SCRAPE_FAILED
+
+
 def get_comps(
     address: str,
     city: str,
@@ -70,25 +145,17 @@ def get_comps(
                                latitude=latitude, longitude=longitude, as_of=as_of,
                                year_built=year_built, lot_sqft=lot_sqft)
 
-
 def fetch_sold(address: str, city: str, state: str, as_of: date | None = None):
     if not _HH_AVAILABLE:
         return None
     past_days = SEARCH_PAST_DAYS
     if as_of is not None:
         past_days += max(0, (datetime.now(timezone.utc).date() - as_of).days)
-    try:
-        df = scrape_property(
-            location=f"{address}, {city}, {state}",
-            listing_type="sold",
-            past_days=past_days,
-            radius=SEARCH_RADIUS_MILES,
-        )
-    except Exception as e:
-        logger.error("homeharvest scrape_property failed city={} error={}", city, str(e))
+    df = _scrape_with_retry(f"{address}, {city}, {state}", past_days)
+    if df is _SCRAPE_FAILED:
         return None
     if df is None or df.empty or "sold_price" not in df.columns or "sqft" not in df.columns:
-        logger.warning("homeharvest returned no results city={}", city)
+        logger.warning("homeharvest returned no results market={}", pii_ref(city, "city"))
         return None
     return df
 
@@ -148,7 +215,7 @@ def estimate_from_sales(
     df = df[[not flag for flag in extremes]]
 
     if df.empty:
-        logger.warning("homeharvest: all comps filtered out address={}", address)
+        logger.warning("homeharvest: all comps filtered out property={}", pii_ref(address, "address"))
         return _fallback(sqft)
 
     searched = len(df)
@@ -225,7 +292,7 @@ def estimate_from_sales(
 
     logger.info(
         "homeharvest comps address={} searched={} used={} excluded={} relaxed={} outliers={} ppsf={:.2f} typical={} arv={} basis={} confidence={}",
-        address, searched, comp_count, len(excluded), floors_relaxed, outliers_removed, value_ppsf, typical_value, arv_estimate, arv_basis, confidence,
+        pii_ref(address, "address"), searched, comp_count, len(excluded), floors_relaxed, outliers_removed, value_ppsf, typical_value, arv_estimate, arv_basis, confidence,
     )
 
     return {

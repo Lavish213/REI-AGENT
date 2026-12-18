@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytz
 from loguru import logger
+from backend.lib.log_safety import pii_ref
 
 from backend.lib.db import (
     get_lead_with_property,
@@ -141,7 +142,7 @@ def _make_call(to_phone: str, lead_id: str) -> dict[str, str]:
         "RecordingStatusCallbackMethod": "POST",
     }
 
-    logger.info("signalwire_call_request lead_id={} to={} callback_url={}", lead_id, to_phone, callback_url)
+    logger.info("signalwire_call_request lead_id={} recipient={} callback_configured={}", lead_id, pii_ref(to_phone, "phone"), bool(callback_url))
 
     with httpx.Client() as client:
         try:
@@ -339,7 +340,12 @@ def call_lead(
         return {"success": False, "reason": "outbound_disabled"}
     try:
         from backend.lib.db import campaign_is_running
-        if not campaign_is_running():
+        try:
+            running = campaign_is_running()
+        except Exception as error:
+            logger.error("campaign_state_unavailable lead_id={} error_type={}", lead_id, type(error).__name__)
+            return {"success": False, "reason": "campaign_state_unavailable"}
+        if not running:
             return {"success": False, "reason": "campaign_paused"}
         from backend.compliance.compliance import ComplianceEngine
         engine = ComplianceEngine()
@@ -408,13 +414,18 @@ def call_lead(
         first_name = _get_first_name(lead, prop)
         primary_phone = phones[0]
 
-        logger.info("call_lead_initiating lead_id={} phone={} score={}", lead_id, primary_phone, score)
+        logger.info("call_lead_initiating lead_id={} contact={} score={}", lead_id, pii_ref(primary_phone, "phone"), score)
 
         result = _make_call(primary_phone, lead_id)
 
         if not result["call_sid"]:
             raise RuntimeError("Phone provider did not return a call ID")
         provider_accepted = True
+        try:
+            from backend.lib.db import record_call_lifecycle
+            record_call_lifecycle(lead_id, result["call_sid"], "outbound", "initiated")
+        except Exception as error:
+            logger.error("accepted_call_row_not_persisted lead_id={} call_sid={} error_type={}", lead_id, result["call_sid"], type(error).__name__)
         if not _bind_call_slot(lead_id, attempt_token, result["call_sid"]):
             logger.error("provider_call_slot_unbound lead_id={} call_sid={}", lead_id, result["call_sid"])
         try:
@@ -463,29 +474,35 @@ def call_lead(
         return {"success": False, "reason": "signalwire_error", "error": str(e)}
 
 
-def build_voicemail_laml(lead: dict, prop: dict, language: str = "en") -> str:
-    from xml.sax.saxutils import escape
+def build_voicemail_text(lead: dict, prop: dict, language: str = "en") -> str:
     first_name = _get_first_name(lead, prop)
     address = prop.get("address", "your property")
     agent_phone = os.environ.get("SIGNALWIRE_PHONE", "")
-
     if language == "es":
-        voice = _VM_VOICE_ES
-        rate = _VM_RATE_ES
-        say_text = (
+        return (
             f"Hola {first_name}, soy Sophia, asistente de inteligencia artificial de San Joaquin House Buyers. "
             f"Te llamo sobre tu propiedad en {address}. Nuestro equipo puede hablar contigo sobre una oferta en efectivo. "
             f"Sin reparaciones, sin agentes, y cierre rapido. "
             f"Llamame o mandame mensaje al {agent_phone}. Gracias."
         )
-    else:
-        voice = _VM_VOICE_EN
-        rate = _VM_RATE_EN
-        say_text = (
-            f"Hi {first_name}, this is Sophia, the AI assistant for San Joaquin House Buyers. "
-            f"I was looking at {address} and had a quick question for you. "
-            f"Call or text me back when you get a chance at {agent_phone}. Thanks."
-        )
+    return (
+        f"Hi {first_name}, this is Sophia, the AI assistant for San Joaquin House Buyers. "
+        f"I was looking at {address} and had a quick question for you. "
+        f"Call or text me back when you get a chance at {agent_phone}. Thanks."
+    )
+
+
+def build_screening_text(lead: dict, prop: dict) -> str:
+    first_name = _get_first_name(lead, prop)
+    who = f"for {first_name} " if first_name and first_name.lower() != "there" else ""
+    return f"Hi, this is Sophia, an AI assistant calling {who}from San Joaquin House Buyers about their property. I'll hold for a moment."
+
+
+def build_voicemail_laml(lead: dict, prop: dict, language: str = "en") -> str:
+    from xml.sax.saxutils import escape
+    voice = _VM_VOICE_ES if language == "es" else _VM_VOICE_EN
+    rate = _VM_RATE_ES if language == "es" else _VM_RATE_EN
+    say_text = build_voicemail_text(lead, prop, language)
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
