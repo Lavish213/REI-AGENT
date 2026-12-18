@@ -90,6 +90,18 @@ async def unsubscribe_page(token: str = Query(...)) -> str:
     return _unsubscribe_html("You've been unsubscribed successfully.", success=True)
 
 
+@router.post("/email/unsubscribe")
+async def unsubscribe_one_click(token: str = Query(...)) -> Response:
+    from backend.alerts.email import verify_unsubscribe_token
+    result = verify_unsubscribe_token(token)
+    if not result:
+        return Response(status_code=400)
+    lead_id, email = result
+    _handle_unsubscribe(lead_id, email, method="email_one_click")
+    logger.info("email_unsubscribe_one_click lead_id={}", lead_id)
+    return Response(status_code=200)
+
+
 def _unsubscribe_html(message: str, success: bool) -> str:
     color = "#2d7a4f" if success else "#c0392b"
     return f"""<!DOCTYPE html>
