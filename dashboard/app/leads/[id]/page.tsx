@@ -317,12 +317,30 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                   (prop.distress_score ?? 0) >= 80 ? 'text-red-400' :
                   (prop.distress_score ?? 0) >= 60 ? 'text-yellow-400' : 'text-gray-300'
                 }`}>{prop.distress_score ?? '—'}</p>
+                {Array.isArray(prop.score_reasons) && prop.score_reasons.length > 0 && (
+                  <ul className="mt-1 space-y-0.5">
+                    {prop.score_reasons.slice(0, 3).map((reason: string) => (
+                      <li key={reason} className="text-xs text-gray-400">{reason}</li>
+                    ))}
+                  </ul>
+                )}
+                {typeof prop.source_count === 'number' && prop.source_count > 1 && (
+                  <p className="text-xs text-orange-300 mt-1">On {prop.source_count} lead lists</p>
+                )}
               </div>
               <div>
                 <p className="text-xs text-gray-500">Est. ARV</p>
                 <p className="text-lg font-semibold text-gray-200">{formatCurrency(arvCents)}</p>
                 {prop.arv_confidence && (
                   <p className="text-xs text-gray-600 capitalize">{prop.arv_confidence} confidence</p>
+                )}
+                {prop.arv_basis && (
+                  <p className="text-xs text-gray-600">{prop.arv_basis === 'renovated' ? 'Renovated comps' : 'Median comps'}</p>
+                )}
+                {typeof prop.price_spread_pct === 'number' && (
+                  <p className={`text-xs ${prop.price_spread_pct >= 20 ? 'text-green-400' : prop.price_spread_pct < 0 ? 'text-red-400' : 'text-gray-400'}`}>
+                    Spread {prop.price_spread_pct}%
+                  </p>
                 )}
               </div>
               <div>

@@ -6,6 +6,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from loguru import logger
 
 from backend.lib.log_safety import pii_ref
+from backend.voice.approach import approach_lines
 
 from backend.lib.db import (
     get_active_drip_leads,
@@ -130,8 +131,8 @@ def _personalize_sms(template: str, lead: dict, prop: dict) -> str:
         system = (
             "You write short, personal outreach SMS messages for a local home buyer "
             "in San Joaquin County, CA. Messages must be under 155 characters, "
-            "sound human and conversational, reference the seller's specific situation, "
-            "and end with a soft call to action. Never use exclamation marks. "
+            "sound human and conversational, reference their property and anything they told us on a call, "
+            "and end with a soft call to action. Never mention debts, taxes, foreclosure, court cases, deaths or family matters they have not raised. Never use exclamation marks. "
             "Never sound like a mass text. Return ONLY the message text, nothing else."
         )
         hot_topics = lead.get("hot_topics") or ""
@@ -139,7 +140,7 @@ def _personalize_sms(template: str, lead: dict, prop: dict) -> str:
         price_floor = lead.get("price_floor")
         next_action = lead.get("next_best_action") or ""
 
-        context_parts = [f"Situation: {distress_type}"]
+        context_parts = list(approach_lines(distress_type))
         if motivation:
             context_parts.append(f"Motivation: {motivation}/10")
         if years_owned:

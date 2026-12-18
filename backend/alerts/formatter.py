@@ -49,8 +49,26 @@ def format_lead_alert(prop: dict) -> str:
         f"{auction_str}\n"
         f"Owner: {owner}"
     )
+    reasons = [r for r in (prop.get("score_reasons") or []) if isinstance(r, str) and r]
+    if reasons:
+        message += "\nWhy: " + " · ".join(reasons[:3])
 
     logger.debug("format_lead_alert property={}", pii_ref(address, "address"))
+    return message
+
+
+def format_change_alert(prop: dict) -> str:
+    delta = prop.get("last_delta")
+    heading = "STACKED" if delta == "stacked" else "CHANGED"
+    lists = prop.get("source_count") or 1
+    distress = (prop.get("distress_type") or "unknown").replace("_", " ").title()
+    message = (
+        f"{heading} {prop.get('distress_score', 0)}/100\n"
+        f"{prop.get('address', 'Unknown')} {prop.get('city', '')} {prop.get('zip', '')}\n"
+        f"{distress} | on {lists} list{'s' if lists != 1 else ''}\n"
+        f"ARV: {_dollars(prop.get('estimated_arv'))} | MAO: {_dollars(prop.get('mao'))}"
+    )
+    logger.debug("format_change_alert address={} delta={}", pii_ref(prop.get("address"), "address"), delta)
     return message
 
 

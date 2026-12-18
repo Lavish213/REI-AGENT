@@ -11,6 +11,7 @@ from pipecat.frames.frames import Frame, LLMContextFrame, TTSSpeakFrame, EndFram
 from pipecat.frames.frames import TranscriptionFrame, UserStartedSpeakingFrame
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.processors.frame_processor import FrameProcessor
+from backend.voice.approach import approach_lines, in_foreclosure
 
 
 SellerEnergy = Literal[
@@ -328,9 +329,10 @@ class CallContext:
             distress = dist_data.get("value")
         except Exception:
             pass
-        arv_note = f"\nARV: ${arv:,.0f}" if arv else ""
-        mao_note = f" | MAO: ${mao:,.0f}" if mao else ""
-        distress_note = f" | Situation: {distress}" if distress else ""
+        withhold = in_foreclosure(distress)
+        arv_note = f"\nARV: ${arv:,.0f}" if arv and not withhold else ""
+        mao_note = f" | MAO: ${mao:,.0f}" if mao and not withhold else ""
+        distress_note = "".join("\n" + line for line in approach_lines(distress)) if isinstance(distress, str) else ""
         tag = (
             f"Current goal: {goal}\n"
             f"Seller tone: {tone}\n"

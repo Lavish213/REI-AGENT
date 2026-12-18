@@ -8,6 +8,7 @@ from loguru import logger
 from backend.lib.log_safety import error_type, pii_ref
 
 from backend.lib.db import get_lead_by_owner_phone
+from backend.voice.approach import approach_lines
 
 
 _INITIAL_TRUST_BY_SOURCE: dict[str, float] = {
@@ -135,22 +136,7 @@ def _build_property_context_str(lead: dict) -> str:
         if home_parts:
             parts.append("Home: " + " / ".join(home_parts))
 
-    distress_type = (property_data.get("distress_type") or "").lower()
-    if distress_type:
-        _SITUATION_LABELS = {
-            "pre_foreclosure": "Situation: pre-foreclosure",
-            "foreclosure": "Situation: pre-foreclosure",
-            "probate": "Situation: probate",
-            "inherited": "Situation: inherited property",
-            "divorce": "Situation: divorce",
-            "tired_landlord": "Situation: tired landlord",
-            "tax_delinquent": "Situation: tax delinquent",
-            "vacant": "Situation: vacant property",
-        }
-        for key, label in _SITUATION_LABELS.items():
-            if key in distress_type:
-                parts.append(label)
-                break
+    parts.extend(approach_lines(property_data.get("distress_type")))
 
     stage = lead.get("stage")
     if stage:

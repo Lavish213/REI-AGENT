@@ -2,18 +2,25 @@ from datetime import datetime, timezone
 
 from loguru import logger
 
+from backend.scout.scoring_config import LABELS, MOTIVATION_WEIGHTS, SCORE_VERSION, SPREAD_REASON_MIN_PCT, TOP_REASONS
+
 
 SCORE_HIGH_PRIORITY = 85
 SCORE_CREATE_LEAD = 50
 SCORE_DRIP_ONLY = 35
 
-VACANT_TAX_DELINQUENT_BONUS = 22
+REPAIR_ALLOWANCE_CENTS = 2500000
+TRUSTED_CONFIDENCE = {"MEDIUM", "HIGH"}
+
+VACANT_TAX_DELINQUENT_BONUS = MOTIVATION_WEIGHTS["vacant_tax_delinquent"]
 
 SCORER_READ_FIELDS = (
     "vacant", "absentee_owner", "free_and_clear", "pre_foreclosure", "nts_date",
     "nod_date", "tax_year", "tax_delinquent_amount", "lien_amount", "equity_pct",
     "auction_date", "price_reduced", "price_drop_count", "days_on_market",
     "years_owned", "ownership_months", "owner_mailing_state", "year_built",
+    "lot_sqft", "last_list_price", "source_count", "high_land_ratio",
+    "owner_parcel_count",
 )
 
 SCORER_FIELDS_WITHOUT_A_WRITER = ("tax_year", "ownership_months")
@@ -82,7 +89,11 @@ def _tax_delinquent_years(prop: dict) -> int:
 
 
 def _motivation_score(prop: dict) -> int:
-    score = 0
+    return min(sum(c["points"] for c in motivation_components(prop)), 100)
+
+
+def motivation_components(prop: dict) -> list[dict]:
+    keys = []
     distress = prop.get("distress_type", "unknown")
     vacant = bool(prop.get("vacant"))
     absentee = bool(prop.get("absentee_owner")) or distress == "absentee_owner"
@@ -98,62 +109,53 @@ def _motivation_score(prop: dict) -> int:
     equity_pct = _percent(prop.get("equity_pct"))
 
     if nts:
-        score += 65
+        keys.append("nts_filed")
     if pre_fc:
-        score += 55
+        keys.append("pre_foreclosure")
     if nod and not pre_fc:
-        score += 55
+        keys.append("notice_of_default")
     if tax_del_years >= 3:
-        score += 45
+        keys.append("tax_delinquent_3y")
     elif tax_del_years in (1, 2):
-        score += 30
+        keys.append("tax_delinquent_1y")
+    elif tax_del:
+        keys.append("tax_delinquent_unknown_years")
     if lien > 5000:
-        score += 25
+        keys.append("liens_over_5k")
     if code_viol:
-        score += 18
-
+        keys.append("code_violation")
     if vacant:
-        score += 42
-
+        keys.append("vacant")
     if mail_state and mail_state != "CA":
-        score += 30
+        keys.append("out_of_state_owner")
     if absentee:
-        score += 22
+        keys.append("absentee_owner")
     if free_clear:
-        score += 15
+        keys.append("free_and_clear")
 
     years = _years_owned(prop)
     if years is not None:
-        if years >= 20:
-            score += 20
-        elif years >= 15:
-            score += 16
-        elif years >= 10:
-            score += 12
-        elif years >= 7:
-            score += 8
-        elif years >= 5:
-            score += 5
-        elif years >= 2:
-            score += 2
+        for limit, key in ((20, "owned_20y"), (15, "owned_15y"), (10, "owned_10y"), (7, "owned_7y"), (5, "owned_5y"), (2, "owned_2y")):
+            if years >= limit:
+                keys.append(key)
+                break
 
     if vacant and absentee:
-        score += 22
+        keys.append("vacant_absentee")
     if vacant and pre_fc:
-        score += 28
+        keys.append("vacant_pre_foreclosure")
     if vacant and free_clear:
-        score += 18
+        keys.append("vacant_free_and_clear")
     if absentee and tax_del:
-        score += 20
+        keys.append("absentee_tax_delinquent")
     if vacant and tax_del:
-        score += VACANT_TAX_DELINQUENT_BONUS
+        keys.append("vacant_tax_delinquent")
     if pre_fc and equity_pct >= 50:
-        score += 22
+        keys.append("pre_foreclosure_high_equity")
     if tax_del and free_clear:
-        score += 20
-
+        keys.append("tax_delinquent_free_and_clear")
     if prop.get("price_reduced"):
-        score += 15
+        keys.append("price_reduced")
 
     signals = sum([
         nts or pre_fc or nod,
@@ -164,11 +166,44 @@ def _motivation_score(prop: dict) -> int:
         absentee,
     ])
     if signals >= 4:
-        score += 25
+        keys.append("four_plus_signals")
     elif signals == 3:
-        score += 15
+        keys.append("three_signals")
 
-    return min(score, 100)
+    parcels = prop.get("owner_parcel_count")
+    if type(parcels) is int and parcels >= 2:
+        keys.append("portfolio_owner")
+    if prop.get("high_land_ratio") is True:
+        keys.append("high_land_ratio")
+
+    stacking = _stacking_points(prop)
+    if stacking:
+        keys.append("on_3_lists" if stacking == MOTIVATION_WEIGHTS["on_3_lists"] else "on_2_lists")
+
+    return [{"key": k, "label": LABELS[k], "points": MOTIVATION_WEIGHTS[k]} for k in keys]
+
+
+def score_reasons(components: list[dict], spread_pct: float | None = None) -> list[str]:
+    ranked = sorted(components, key=lambda c: -c["points"])
+    reasons = []
+    if isinstance(spread_pct, (int, float)) and spread_pct >= SPREAD_REASON_MIN_PCT:
+        reasons.append(f"Asking {spread_pct:g}% under ARV after repairs")
+    for c in ranked:
+        if len(reasons) >= TOP_REASONS:
+            break
+        reasons.append(c["label"])
+    return reasons[:TOP_REASONS]
+
+
+def _stacking_points(prop: dict) -> int:
+    count = prop.get("source_count")
+    if isinstance(count, bool) or not isinstance(count, int):
+        return 0
+    if count >= 3:
+        return MOTIVATION_WEIGHTS["on_3_lists"]
+    if count == 2:
+        return MOTIVATION_WEIGHTS["on_2_lists"]
+    return 0
 
 
 def _move_score(prop: dict) -> int:
@@ -197,9 +232,26 @@ def _move_score(prop: dict) -> int:
     return min(score, 30)
 
 
+def _coordinates(prop: dict) -> tuple[float | None, float | None]:
+    lat, lon = prop.get("latitude"), prop.get("longitude")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and not isinstance(lat, bool) and not isinstance(lon, bool):
+        return float(lat), float(lon)
+    try:
+        from backend.lib.geocoder import geocode
+        found = geocode(prop.get("address") or "", prop.get("city"), prop.get("state") or "CA", prop.get("zip"))
+    except Exception as e:
+        logger.warning("geocode failed apn={} error_type={}", prop.get("apn"), type(e).__name__)
+        found = None
+    if not found:
+        return None, None
+    prop["latitude"], prop["longitude"] = found
+    return found
+
+
 def _compute_arv(prop: dict) -> int | None:
     try:
         from backend.comps.homeharvest import get_comps as hh_get_comps
+        lat, lon = _coordinates(prop)
         result = hh_get_comps(
             address=prop.get("address", ""),
             city=prop.get("city", ""),
@@ -207,11 +259,21 @@ def _compute_arv(prop: dict) -> int | None:
             beds=prop.get("beds"),
             baths=prop.get("baths"),
             sqft=prop.get("sqft"),
+            latitude=lat,
+            longitude=lon,
+            year_built=prop.get("year_built"),
+            lot_sqft=prop.get("lot_sqft"),
         )
+        if result.get("arv_estimate") and result["arv_estimate"] > 0 and str(result.get("confidence")).upper() not in TRUSTED_CONFIDENCE:
+            prop["arv_confidence"] = "low_confidence"
+            return None
         if result.get("arv_estimate") and result["arv_estimate"] > 0:
             prop["arv_confidence"] = result["confidence"]
             prop["comp_count"] = result["comp_count"]
             prop["price_per_sqft"] = result["price_per_sqft"]
+            prop["arv_basis"] = result.get("arv_basis")
+            prop["typical_value"] = result.get("typical_value") or None
+            prop["renovated_high"] = result.get("renovated_high")
             return result["arv_estimate"]
     except Exception as e:
         logger.warning("homeharvest arv lookup failed apn={} error={}", prop.get("apn"), str(e))
@@ -220,8 +282,36 @@ def _compute_arv(prop: dict) -> int | None:
     return None
 
 
+def _asking_price(prop: dict) -> int | None:
+    price = prop.get("last_list_price")
+    if isinstance(price, bool) or not isinstance(price, int) or price <= 0:
+        return None
+    return price
+
+
+def _price_spread_pct(prop: dict, arv: int | None) -> float | None:
+    asking = _asking_price(prop)
+    if isinstance(arv, bool) or not isinstance(arv, int) or arv <= 0 or asking is None:
+        return None
+    return round((arv - asking - REPAIR_ALLOWANCE_CENTS) * 100 / arv, 1)
+
+
+def _spread_points(spread_pct: float | None) -> int:
+    if spread_pct is None:
+        return 0
+    if spread_pct >= 30:
+        return 30
+    if spread_pct >= 20:
+        return 22
+    if spread_pct >= 10:
+        return 12
+    if spread_pct >= 0:
+        return 4
+    return -15
+
+
 def _deal_score(prop: dict, arv: int | None) -> int:
-    score = 0
+    score = _spread_points(_price_spread_pct(prop, arv))
     equity_pct = _percent(prop.get("equity_pct"))
     free_clear = bool(prop.get("free_and_clear")) or prop.get("distress_type") == "free_and_clear"
 
@@ -270,7 +360,7 @@ def _deal_score(prop: dict, arv: int | None) -> int:
         else:
             score += 1
 
-    return min(score, 100)
+    return max(0, min(score, 100))
 
 
 def calculate_distress_score(prop: dict) -> int:
@@ -288,7 +378,8 @@ def calculate_distress_score(prop: dict) -> int:
     prop["deal_viable"] = True
     prop["disqualified_reason"] = None
 
-    motivation = _motivation_score(prop)
+    components = motivation_components(prop)
+    motivation = min(sum(c["points"] for c in components), 100)
     arv = _compute_arv(prop)
     deal = _deal_score(prop, arv)
     mao = max(0, int(arv * 0.70) - 2500000) if arv else None
@@ -299,6 +390,12 @@ def calculate_distress_score(prop: dict) -> int:
     prop["estimated_arv"] = arv
     prop["mao"] = mao
     prop["move_score"] = move_bonus
+    spread = _price_spread_pct(prop, arv)
+    if spread is not None:
+        prop["price_spread_pct"] = spread
+    prop["score_components"] = components
+    prop["score_reasons"] = score_reasons(components, spread)
+    prop["score_version"] = SCORE_VERSION
 
     final = min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)
     logger.debug(
@@ -320,7 +417,11 @@ def rescore_with_arv(row: dict, arv: int) -> dict:
     if not isinstance(move_bonus, int) or isinstance(move_bonus, bool):
         move_bonus = 0
     deal = _deal_score(row, arv)
-    return {"deal_score": deal, "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)}
+    result = {"deal_score": deal, "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move_bonus * 0.1), 100)}
+    spread = _price_spread_pct(row, arv)
+    if spread is not None:
+        result["price_spread_pct"] = spread
+    return result
 
 
 def score_properties(properties: list[dict]) -> list[dict]:

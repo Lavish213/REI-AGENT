@@ -149,8 +149,93 @@ def require_price_cents(field: str, value) -> None:
         raise ValueError(f"{field} looks like dollars, not cents")
 
 
+DISTRESS_RANK = (
+    "nts_filed", "pre_foreclosure", "notice_of_default", "tax_delinquent", "tax_lien",
+    "probate", "inherited", "estate", "divorce", "separation", "code_violation",
+    "eviction_filing", "vacant", "failed_listing", "price_reduction", "absentee_owner",
+    "free_and_clear", "fsbo",
+)
+CLEARABLE_PROPERTY_FIELDS = frozenset({"disqualified_reason"})
+
+
+def _distress_rank(value) -> int:
+    if not isinstance(value, str) or not value or value == "unknown":
+        return -1
+    try:
+        return len(DISTRESS_RANK) - DISTRESS_RANK.index(value)
+    except ValueError:
+        return 0  # a type we haven't ranked still beats unknown
+
+
+def stronger_distress_type(current, incoming):
+    if current is None or _distress_rank(incoming) > _distress_rank(current):
+        return incoming
+    return current
+
+
+def _is_blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def get_property_by_apn(apn: str) -> dict | None:
+    if not apn:
+        return None
+    response = _get_client().table("properties").select("*").eq("apn", apn).limit(1).execute()
+    return response.data[0] if response.data else None
+
+
+def merge_with_stored(incoming: dict, stored: dict | None) -> dict:
+    if not stored:
+        return dict(incoming)
+    merged = {k: v for k, v in stored.items() if k not in ("created_at", "updated_at")}
+    for key, value in incoming.items():
+        if key.startswith("_") or not _is_blank(value) or key in CLEARABLE_PROPERTY_FIELDS:
+            merged[key] = value
+    if "distress_type" in incoming:
+        merged["distress_type"] = stronger_distress_type(stored.get("distress_type"), incoming.get("distress_type"))
+    return merged
+
+
+def get_property_source_labels(property_id: str) -> set[str]:
+    if not property_id:
+        return set()
+    response = _get_client().table("property_sources").select("source_label").eq("property_id", property_id).execute()
+    return {row["source_label"] for row in (response.data or []) if row.get("source_label")}
+
+
+def record_property_source(property_id: str, source_label: str, distress_type: str | None) -> None:
+    if not property_id or not source_label:
+        return
+    _get_client().table("property_sources").upsert({
+        "property_id": property_id,
+        "source_label": source_label,
+        "distress_type": distress_type,
+        "last_seen_at": datetime.now(timezone.utc).isoformat(),
+    }, on_conflict="property_id,source_label").execute()
+
+
+def list_delta(stored: dict | None, incoming: dict, known_labels: set[str], label: str | None) -> str:
+    if not stored:
+        return "new"
+    if label and label not in known_labels:
+        return "stacked"
+    if incoming.get("distress_type") and incoming.get("distress_type") != stored.get("distress_type"):
+        return "status_changed"
+    new_price, old_price = incoming.get("last_list_price"), stored.get("last_list_price")
+    if isinstance(new_price, int) and isinstance(old_price, int) and new_price > 0 and new_price != old_price:
+        return "status_changed"
+    return "updated"
+
+
 def upsert_property(data: dict) -> str:
-    payload = {key: value for key, value in data.items() if not key.startswith("_")}
+    payload = {
+        key: value for key, value in data.items()
+        if not key.startswith("_") and (not _is_blank(value) or key in CLEARABLE_PROPERTY_FIELDS)
+    }
+    if payload.get("apn") and "distress_type" in payload:
+        stored = (_get_client().table("properties").select("distress_type").eq("apn", payload["apn"]).limit(1).execute().data or [None])[0]
+        if stored:
+            payload["distress_type"] = stronger_distress_type(stored.get("distress_type"), payload["distress_type"])
     for field in ("estimated_arv", "mao"):
         require_price_cents(field, payload.get(field))
     if payload.get("estimated_arv") is None:
@@ -328,12 +413,20 @@ def get_comps_by_property(property_id: str) -> list[dict]:
     return response.data
 
 
-def update_property_arv(property_id: str, arv: int, mao: int, confidence: str) -> None:
+def update_property_arv(property_id: str, arv: int, mao: int, confidence: str, basis: dict | None = None) -> None:
     require_price_cents("arv", arv)
     require_price_cents("mao", mao)
     if type(arv) is not int or type(mao) is not int or not 0 < arv <= 10**14 or not 0 <= mao <= 10**14:
         raise ValueError('Bounded diagnostic integer cents required')
-    _get_client().table('properties').update({'valuation_diagnostic': {'arv_cents': arv, 'screening_mao_cents': mao, 'confidence': str(confidence).lower(), 'method': 'unreviewed_ppsf_diagnostic', 'observed_at': datetime.now(timezone.utc).isoformat(), 'quote_authorized': False, 'offer_authorized': False}}).eq('id', property_id).execute()
+    diagnostic = {'arv_cents': arv, 'screening_mao_cents': mao, 'confidence': str(confidence).lower(), 'method': 'unreviewed_ppsf_diagnostic', 'observed_at': datetime.now(timezone.utc).isoformat(), 'quote_authorized': False, 'offer_authorized': False}
+    basis = basis or {}
+    if basis.get('arv_basis') in ('renovated', 'median'):
+        diagnostic['arv_basis'] = basis['arv_basis']
+    for key in ('typical_value', 'renovated_high'):
+        value = basis.get(key)
+        if type(value) is int and 0 < value <= 10**14:
+            diagnostic[f'{key}_cents'] = value
+    _get_client().table('properties').update({'valuation_diagnostic': diagnostic}).eq('id', property_id).execute()
 
 
 def get_active_drip_leads() -> list[dict]:
@@ -2996,7 +3089,7 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
     retrieved = datetime.now(timezone.utc).isoformat()
     comparables = [item for item in (data.get('comparables') or []) if isinstance(item, dict)]
     from backend.scout.scorer import rescore_with_arv
-    current = (_get_client().table('properties').select('motivation_score,move_score,equity_pct,free_and_clear,distress_type,property_type,land_use,year_built').eq('id', property_id).limit(1).execute().data or [{}])[0]
+    current = (_get_client().table('properties').select('motivation_score,move_score,equity_pct,free_and_clear,distress_type,property_type,land_use,year_built,last_list_price').eq('id', property_id).limit(1).execute().data or [{}])[0]
     _get_client().table('properties').update({
         **rescore_with_arv(current, arv),
         'estimated_arv': arv,

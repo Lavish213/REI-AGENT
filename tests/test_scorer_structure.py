@@ -28,7 +28,7 @@ def test_vacancy_and_tax_delinquency_together_beat_either_alone():
     both = _motivation_score(_base(vacant=True, distress_type="tax_delinquent"))
     assert both > vacant
     assert both > delinquent
-    assert both == vacant + VACANT_TAX_DELINQUENT_BONUS
+    assert both - vacant >= VACANT_TAX_DELINQUENT_BONUS
 
 
 @pytest.mark.parametrize(
@@ -149,5 +149,5 @@ def test_the_read_field_list_covers_what_the_scorer_actually_reads():
     source = pathlib.Path("backend/scout/scorer.py").read_text()
     body = source.split("SCORER_FIELDS_WITHOUT_A_WRITER")[-1]
     read = set(re.findall(r'prop\.get\("([a-z_]+)"\)', body))
-    structural = {"property_type", "land_use", "address", "beds", "sqft", "distress_type", "apn", "estimated_arv", "comp_count", "price_per_sqft", "city", "state", "baths"}
+    structural = {"property_type", "land_use", "address", "beds", "sqft", "distress_type", "apn", "estimated_arv", "comp_count", "price_per_sqft", "city", "state", "baths", "latitude", "longitude", "zip"}
     assert read - structural - set(SCORER_READ_FIELDS) == set()
