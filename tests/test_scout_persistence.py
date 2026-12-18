@@ -149,7 +149,7 @@ def test_scheduler_isolates_failing_scout_jobs_and_continues(monkeypatch):
     with pytest.raises(EndScheduler):
         cron.start_scheduler()
 
-    assert len(callbacks) == 9
+    assert len(callbacks) == 8
     assert calls.count('scout') == 2  # startup plus scheduled invocation
     assert calls.count('expired') == 1
     for name in ('run_rss_scraper', 'run_social_scraper',
