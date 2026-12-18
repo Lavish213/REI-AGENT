@@ -95,7 +95,8 @@ def _voicemail_env(monkeypatch, address="STAGING TEST lead", placed=False, dnc=F
     monkeypatch.setenv("SIGNALWIRE_TOKEN", "token")
     monkeypatch.setenv("SIGNALWIRE_SPACE", "space.signalwire.com")
     monkeypatch.setattr(harness, "_account_numbers", lambda _client: [{"phone_number": "+12095550001"}])
-    monkeypatch.setattr(harness, "_verified_caller_ids", lambda _client: [{"phone_number": "+12095550132"}])
+    monkeypatch.setenv("OWNER_PHONE", "+12095550132")
+    monkeypatch.setenv("ALERT_PHONE", "+12095550132")
     monkeypatch.setattr("backend.lib.db.get_lead_with_property", lambda _id: {"id": LEAD, "properties": {"address": address}})
     monkeypatch.setattr("backend.lib.db.harness_voicemail_already_placed", lambda _id: placed)
     monkeypatch.setattr("backend.lib.db.phone_is_do_not_call", lambda _phone: dnc)
@@ -183,3 +184,18 @@ def test_voicemail_laml_discloses_ai():
     from backend.voice.outbound import build_voicemail_laml
     laml = build_voicemail_laml({"id": LEAD, "owner_name": "Test Person"}, {"address": "STAGING TEST lead"})
     assert harness.discloses_ai(laml) and "I buy houses" not in laml
+
+
+def test_voicemail_only_dials_the_configured_owner_phone(monkeypatch):
+    monkeypatch.setenv("OWNER_PHONE", "+12095550132")
+    monkeypatch.setenv("ALERT_PHONE", "not a number")
+    assert harness._owner_numbers() == [{"phone_number": "+12095550132"}]
+    monkeypatch.delenv("OWNER_PHONE")
+    monkeypatch.delenv("ALERT_PHONE")
+    assert harness._owner_numbers() == []
+    sent = _voicemail_env(monkeypatch)
+    monkeypatch.setenv("OWNER_PHONE", "+12095559999")
+    monkeypatch.delenv("ALERT_PHONE")
+    with pytest.raises(ValueError, match="exactly one"):
+        harness._place_voicemail({"id": RUN, "request": {"lead_id": LEAD, "from_last4": "0001", "to_last4": "0132"}})
+    assert sent == {}

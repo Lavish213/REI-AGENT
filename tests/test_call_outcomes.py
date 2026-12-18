@@ -45,3 +45,14 @@ async def test_persisted_call_carries_the_outcome(monkeypatch):
     await agent._persist_call_result("CA1", {"id": "lead"}, "", None, {"is_outbound": True}, outcome="voicemail")
     await agent._persist_call_result("CA2", {"id": "lead"}, "", None, {"is_outbound": True}, outcome="made_up")
     assert saved[0]["call_outcome"] == "voicemail" and "call_outcome" not in saved[1]
+
+
+@pytest.mark.asyncio
+async def test_unknown_caller_call_carries_the_outcome(monkeypatch):
+    from backend.voice import agent
+    saved = []
+    monkeypatch.setattr(agent, "insert_call", lambda data: saved.append(data) or "row")
+    assert await agent._persist_unmatched_call("CA3", "Sophia: hi", None, "conversation") == "row"
+    await agent._persist_unmatched_call("CA4", "", None, "made_up")
+    assert saved[0]["call_outcome"] == "conversation" and saved[0]["lead_id"] is None and saved[0]["direction"] == "inbound"
+    assert "call_outcome" not in saved[1]
