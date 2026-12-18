@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import pytz
 from loguru import logger
 
+from backend.voice.approach import approach_lines
+
 _PACIFIC = pytz.timezone("America/Los_Angeles")
 _MAX_ACTIONS_PER_RUN = 15
 _WARM_SILENCE_DAYS = 7
@@ -79,7 +81,6 @@ def _generate_personalized_sms(lead: dict, prop: dict) -> str:
     import anthropic
     first_name = (lead.get("owner_first_name") or next(iter((lead.get("owner_name") or "").split()), "") or "").strip() or "there"
     motivation = lead.get("motivation_level")
-    distress = (prop.get("distress_type") or "general").replace("_", " ")
     call_summary = (lead.get("call_summary") or "")[:120]
     hot_topics = (lead.get("hot_topics") or "")[:80]
     price_floor = lead.get("price_floor")
@@ -87,7 +88,7 @@ def _generate_personalized_sms(lead: dict, prop: dict) -> str:
     city = prop.get("city", "")
     address = prop.get("address", "your property")
 
-    context_parts = [f"Situation: {distress}"]
+    context_parts = list(approach_lines(prop.get("distress_type")))
     if motivation:
         context_parts.append(f"Motivation: {motivation}/10")
     if call_summary:
@@ -95,14 +96,14 @@ def _generate_personalized_sms(lead: dict, prop: dict) -> str:
     if hot_topics:
         context_parts.append(f"Key concerns: {hot_topics}")
     if price_floor:
-        context_parts.append(f"Price they mentioned: ${int(price_floor):,}")
+        context_parts.append(f"Price they mentioned: ${int(price_floor) // 100:,}")
     if next_action:
         context_parts.append(f"Best next step: {next_action}")
 
     system = (
         "You write short personal outreach SMS messages for a local cash home buyer "
         "in San Joaquin County CA. Under 155 chars. Sound human and specific. "
-        "Reference their real situation. Soft call to action. No exclamation marks. "
+        "Reference their property and anything they told us on a call. Never mention debts, taxes, foreclosure, court cases, deaths or family matters they have not raised. Soft call to action. No exclamation marks. "
         "Never sound like a mass text. Return ONLY the message text."
     )
     user = (

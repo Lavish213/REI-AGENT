@@ -146,3 +146,19 @@ def calculate_arv(comps, subject_sqft):
             "comp_count": len(prices_per_sqft), "price_per_sqft": int(weighted_ppsf * 100),
             "price_variance": round(price_variance, 4), "neighborhood_liquidity": len(prices_per_sqft),
             "comp_strength": comp_strength, "stale_comp_count": stale_count, "distant_comp_count": distant_count}
+
+
+MIN_COMPS_TO_PUBLISH = 3
+PUBLISHABLE_CONFIDENCE = ("medium", "high")
+
+
+def arv_is_publishable(result) -> bool:
+    if not isinstance(result, dict):
+        return False
+    arv = result.get("arv")
+    if type(arv) is not int or arv <= 0:
+        return False
+    if str(result.get("confidence", "")).lower() not in PUBLISHABLE_CONFIDENCE:
+        return False
+    count = result.get("comp_count")
+    return type(count) is int and count >= MIN_COMPS_TO_PUBLISH

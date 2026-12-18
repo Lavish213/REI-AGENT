@@ -1,43 +1,11 @@
-import re
-
 from loguru import logger
 
 from pipecat.frames.frames import Frame, LLMTextFrame, TextFrame, TTSSpeakFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
-_NEUTRAL_REPLACEMENT = "That area has a solid market for what we do."
-
-_DEMOGRAPHIC_WORDS = re.compile(
-    r"\b(race|racial|ethnicity|ethnic|religion|religious|national origin|"
-    r"hispanic|latino|latina|black|white|asian|arab|jewish|muslim|christian|immigrant)\b",
-    re.IGNORECASE,
-)
-
-_NEIGHBORHOOD_QUALITY = re.compile(
-    r"\b(good neighborhood|bad neighborhood|nice neighborhood)\b",
-    re.IGNORECASE,
-)
-
-_BANNED_PHRASES = re.compile(
-    r"\b(crime rate|type of people|those people|that kind of area|changing neighborhood)\b",
-    re.IGNORECASE,
-)
-
-_SCHOOL_DEMOGRAPHIC = re.compile(
-    r"\b(school quality|school district|schools (are|were|used to))\b",
-    re.IGNORECASE,
-)
-
-
-def _is_fair_housing_violation(text: str) -> bool:
-    if _BANNED_PHRASES.search(text):
-        return True
-    if _NEIGHBORHOOD_QUALITY.search(text) and _DEMOGRAPHIC_WORDS.search(text):
-        return True
-    if _SCHOOL_DEMOGRAPHIC.search(text) and _DEMOGRAPHIC_WORDS.search(text):
-        return True
-    return False
+from backend.voice.text_guard import NEUTRAL_REPLACEMENT as _NEUTRAL_REPLACEMENT
+from backend.voice.text_guard import is_fair_housing_violation as _is_fair_housing_violation
 
 
 class FairHousingFilter(FrameProcessor):

@@ -5,7 +5,10 @@ from datetime import UTC, datetime
 
 from loguru import logger
 
+from backend.lib.log_safety import error_type, pii_ref
+
 from backend.lib.db import get_lead_by_owner_phone
+from backend.voice.approach import approach_lines
 
 
 _INITIAL_TRUST_BY_SOURCE: dict[str, float] = {
@@ -133,22 +136,7 @@ def _build_property_context_str(lead: dict) -> str:
         if home_parts:
             parts.append("Home: " + " / ".join(home_parts))
 
-    distress_type = (property_data.get("distress_type") or "").lower()
-    if distress_type:
-        _SITUATION_LABELS = {
-            "pre_foreclosure": "Situation: pre-foreclosure",
-            "foreclosure": "Situation: pre-foreclosure",
-            "probate": "Situation: probate",
-            "inherited": "Situation: inherited property",
-            "divorce": "Situation: divorce",
-            "tired_landlord": "Situation: tired landlord",
-            "tax_delinquent": "Situation: tax delinquent",
-            "vacant": "Situation: vacant property",
-        }
-        for key, label in _SITUATION_LABELS.items():
-            if key in distress_type:
-                parts.append(label)
-                break
+    parts.extend(approach_lines(property_data.get("distress_type")))
 
     stage = lead.get("stage")
     if stage:
@@ -180,14 +168,14 @@ def preload_call_context(caller_phone: str) -> dict:
                     lead = get_lead_with_property(lid)
     except Exception as e:
         logger.error(
-            "preload_call_context db_error phone={} error={}",
-            normalized_phone,
-            str(e),
+            "preload_call_context db_error contact={} error_type={}",
+            pii_ref(normalized_phone, "phone"),
+            error_type(e),
         )
         lead = None
 
     if not lead:
-        logger.info("preload_call_context lead_not_found phone={}", normalized_phone)
+        logger.info("preload_call_context lead_not_found contact={}", pii_ref(normalized_phone, "phone"))
         return {
             "lead": None,
             "is_outbound": False,
@@ -219,13 +207,13 @@ def preload_call_context(caller_phone: str) -> dict:
         seller_memory = SellerMemory.load(lead["id"])
         memory_context_str = seller_memory.to_prompt_context()
     except Exception as e:
-        logger.warning("preload seller_memory failed error={}", str(e))
+        logger.warning("preload seller_memory failed error_type={}", error_type(e))
 
     logger.info(
-        "preload_call_context lead_found lead_id={} phone={} "
+        "preload_call_context lead_found lead_id={} contact={} "
         "situation={} trust={:.1f}",
         lead.get("id"),
-        normalized_phone,
+        pii_ref(normalized_phone, "phone"),
         situation_label,
         initial_trust_score,
     )

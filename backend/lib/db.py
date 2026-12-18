@@ -4,9 +4,30 @@ from datetime import datetime, timedelta, timezone
 import re
 
 from loguru import logger
+from backend.lib.log_safety import pii_ref
 from supabase import create_client, Client, ClientOptions
 
 TABLES = frozenset({'leads', 'properties', 'calls', 'contacts', 'comps', 'offers', 'sms_messages', 'email_sends', 'email_events', 'followups', 'campaigns', 'deal_blast_sends', 'phone_pool_health', 'dnc_list', 'cash_buyers', 'intel_packets', 'packet_events', 'decision_records', 'bob_feedback_events', 'transcript_chunks', 'call_events', 'approval_requests', 'operator_queries', 'tool_gate_log', 'workflows', 'traces', 'eval_runs', 'latency_benchmarks', 'compliance_log', 'suppression_events', 'source_candidates', 'email_suppressions', 'email_reply_events', 'provider_delivery_messages', 'provider_delivery_events'})
+
+_OUTBOUND_QUEUE_LIMIT_DEFAULT = 500
+
+
+def _outbound_queue_limit() -> int:
+    raw = os.environ.get("OUTBOUND_QUEUE_LIMIT", "").strip()
+    if not raw:
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    try:
+        parsed = int(raw)
+    except ValueError:
+        logger.warning("outbound_queue_limit_invalid using_default={}", _OUTBOUND_QUEUE_LIMIT_DEFAULT)
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    if parsed < 1:
+        logger.warning("outbound_queue_limit_out_of_range using_default={}", _OUTBOUND_QUEUE_LIMIT_DEFAULT)
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    return parsed
+
+
+_OUTBOUND_QUEUE_LIMIT = _outbound_queue_limit()
 
 
 class ScopedQuery:
@@ -128,8 +149,93 @@ def require_price_cents(field: str, value) -> None:
         raise ValueError(f"{field} looks like dollars, not cents")
 
 
+DISTRESS_RANK = (
+    "nts_filed", "pre_foreclosure", "notice_of_default", "tax_delinquent", "tax_lien",
+    "probate", "inherited", "estate", "divorce", "separation", "code_violation",
+    "eviction_filing", "vacant", "failed_listing", "price_reduction", "absentee_owner",
+    "free_and_clear", "fsbo",
+)
+CLEARABLE_PROPERTY_FIELDS = frozenset({"disqualified_reason"})
+
+
+def _distress_rank(value) -> int:
+    if not isinstance(value, str) or not value or value == "unknown":
+        return -1
+    try:
+        return len(DISTRESS_RANK) - DISTRESS_RANK.index(value)
+    except ValueError:
+        return 0  # a type we haven't ranked still beats unknown
+
+
+def stronger_distress_type(current, incoming):
+    if current is None or _distress_rank(incoming) > _distress_rank(current):
+        return incoming
+    return current
+
+
+def _is_blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def get_property_by_apn(apn: str) -> dict | None:
+    if not apn:
+        return None
+    response = _get_client().table("properties").select("*").eq("apn", apn).limit(1).execute()
+    return response.data[0] if response.data else None
+
+
+def merge_with_stored(incoming: dict, stored: dict | None) -> dict:
+    if not stored:
+        return dict(incoming)
+    merged = {k: v for k, v in stored.items() if k not in ("created_at", "updated_at")}
+    for key, value in incoming.items():
+        if key.startswith("_") or not _is_blank(value) or key in CLEARABLE_PROPERTY_FIELDS:
+            merged[key] = value
+    if "distress_type" in incoming:
+        merged["distress_type"] = stronger_distress_type(stored.get("distress_type"), incoming.get("distress_type"))
+    return merged
+
+
+def get_property_source_labels(property_id: str) -> set[str]:
+    if not property_id:
+        return set()
+    response = _get_client().table("property_sources").select("source_label").eq("property_id", property_id).execute()
+    return {row["source_label"] for row in (response.data or []) if row.get("source_label")}
+
+
+def record_property_source(property_id: str, source_label: str, distress_type: str | None) -> None:
+    if not property_id or not source_label:
+        return
+    _get_client().table("property_sources").upsert({
+        "property_id": property_id,
+        "source_label": source_label,
+        "distress_type": distress_type,
+        "last_seen_at": datetime.now(timezone.utc).isoformat(),
+    }, on_conflict="property_id,source_label").execute()
+
+
+def list_delta(stored: dict | None, incoming: dict, known_labels: set[str], label: str | None) -> str:
+    if not stored:
+        return "new"
+    if label and label not in known_labels:
+        return "stacked"
+    if incoming.get("distress_type") and incoming.get("distress_type") != stored.get("distress_type"):
+        return "status_changed"
+    new_price, old_price = incoming.get("last_list_price"), stored.get("last_list_price")
+    if isinstance(new_price, int) and isinstance(old_price, int) and new_price > 0 and new_price != old_price:
+        return "status_changed"
+    return "updated"
+
+
 def upsert_property(data: dict) -> str:
-    payload = {key: value for key, value in data.items() if not key.startswith("_")}
+    payload = {
+        key: value for key, value in data.items()
+        if not key.startswith("_") and (not _is_blank(value) or key in CLEARABLE_PROPERTY_FIELDS)
+    }
+    if payload.get("apn") and "distress_type" in payload:
+        stored = (_get_client().table("properties").select("distress_type").eq("apn", payload["apn"]).limit(1).execute().data or [None])[0]
+        if stored:
+            payload["distress_type"] = stronger_distress_type(stored.get("distress_type"), payload["distress_type"])
     for field in ("estimated_arv", "mao"):
         require_price_cents(field, payload.get(field))
     if payload.get("estimated_arv") is None:
@@ -261,7 +367,7 @@ def get_property_by_phone(phone: str) -> dict | None:
         .execute()
     )
     result = response.data[0] if response.data else None
-    logger.debug("get_property_by_phone phone={} found={}", phone, result is not None)
+    logger.debug("get_property_by_phone contact={} found={}", pii_ref(phone, "phone"), result is not None)
     return result
 
 
@@ -281,9 +387,17 @@ def update_lead_contact_attempt(lead_id: str) -> None:
 
 
 def insert_comp(data: dict) -> None:
+    from backend.comps.provenance import license_tier_for
+
+    payload = dict(data)
+    payload.setdefault("license_tier", license_tier_for(payload.get("source")))
     client = _get_client()
-    client.table("comps").insert(data).execute()
-    logger.debug("insert_comp property_id={}", data.get("subject_property_id"))
+    client.table("comps").insert(payload).execute()
+    logger.debug(
+        "insert_comp property_id={} license_tier={}",
+        payload.get("subject_property_id"),
+        payload.get("license_tier"),
+    )
 
 
 def get_comps_by_property(property_id: str) -> list[dict]:
@@ -299,12 +413,20 @@ def get_comps_by_property(property_id: str) -> list[dict]:
     return response.data
 
 
-def update_property_arv(property_id: str, arv: int, mao: int, confidence: str) -> None:
+def update_property_arv(property_id: str, arv: int, mao: int, confidence: str, basis: dict | None = None) -> None:
     require_price_cents("arv", arv)
     require_price_cents("mao", mao)
     if type(arv) is not int or type(mao) is not int or not 0 < arv <= 10**14 or not 0 <= mao <= 10**14:
         raise ValueError('Bounded diagnostic integer cents required')
-    _get_client().table('properties').update({'valuation_diagnostic': {'arv_cents': arv, 'screening_mao_cents': mao, 'confidence': str(confidence).lower(), 'method': 'unreviewed_ppsf_diagnostic', 'observed_at': datetime.now(timezone.utc).isoformat(), 'quote_authorized': False, 'offer_authorized': False}}).eq('id', property_id).execute()
+    diagnostic = {'arv_cents': arv, 'screening_mao_cents': mao, 'confidence': str(confidence).lower(), 'method': 'unreviewed_ppsf_diagnostic', 'observed_at': datetime.now(timezone.utc).isoformat(), 'quote_authorized': False, 'offer_authorized': False}
+    basis = basis or {}
+    if basis.get('arv_basis') in ('renovated', 'median'):
+        diagnostic['arv_basis'] = basis['arv_basis']
+    for key in ('typical_value', 'renovated_high'):
+        value = basis.get(key)
+        if type(value) is int and 0 < value <= 10**14:
+            diagnostic[f'{key}_cents'] = value
+    _get_client().table('properties').update({'valuation_diagnostic': diagnostic}).eq('id', property_id).execute()
 
 
 def get_active_drip_leads() -> list[dict]:
@@ -389,7 +511,7 @@ def get_lead_by_owner_phone(phone: str) -> dict | None:
         .execute()
     )
     result = response.data[0] if response.data else None
-    logger.debug("get_lead_by_owner_phone phone={} found={}", phone, result is not None)
+    logger.debug("get_lead_by_owner_phone contact={} found={}", pii_ref(phone, "phone"), result is not None)
     return result
 
 
@@ -419,6 +541,10 @@ def get_leads_for_outbound(min_score: int = 50) -> list[dict]:
         .eq("callable", True)
         .eq("dnc_blocked", False)
         .or_(f"last_called_at.lte.{cutoff},last_called_at.is.null")
+        .order("priority_callback", desc=True)
+        .order("escalated", desc=True)
+        .order("composite_score", desc=True)
+        .limit(_OUTBOUND_QUEUE_LIMIT)
         .execute()
     )
     results = [
@@ -428,8 +554,18 @@ def get_leads_for_outbound(min_score: int = 50) -> list[dict]:
         and (r.get("properties") or {}).get("callable_phones")
     ]
     results.sort(
-        key=lambda r: r.get("composite_score") or (r.get("properties") or {}).get("distress_score", 0),
+        key=lambda r: (
+            1 if r.get("priority_callback") else 0,
+            1 if r.get("escalated") else 0,
+            r.get("composite_score") or (r.get("properties") or {}).get("distress_score", 0),
+        ),
         reverse=True,
+    )
+    logger.info(
+        "outbound_queue total={} priority_callback={} escalated={}",
+        len(results),
+        sum(1 for r in results if r.get("priority_callback")),
+        sum(1 for r in results if r.get("escalated")),
     )
     return results
 
@@ -1812,6 +1948,26 @@ def bob_integration_health():
     return response.data
 
 
+_OPPORTUNITY_DEAL_LIMIT = 25
+_OPPORTUNITY_REQUIRED = ("graded_leads", "blocked_leads", "economics_unknown_leads", "by_readiness", "by_grade", "by_evidence_confidence", "by_lockout_class", "deals", "authority")
+
+
+def bob_opportunity_overview(limit: int = _OPPORTUNITY_DEAL_LIMIT) -> dict:
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise TypeError("Opportunity deal limit must be an integer")
+    if not 1 <= limit <= 100:
+        raise ValueError("Opportunity deal limit must be between 1 and 100")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    response = _get_client().rpc("bob_opportunity_overview", {"p_tenant_id": tenant, "p_limit": limit}).execute()
+    data = response.data
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or any(key not in data for key in _OPPORTUNITY_REQUIRED) or not isinstance(data["deals"], list) or not isinstance(data["authority"], dict):
+        raise RuntimeError("Bob opportunity contract missing or incompatible")
+    if data["authority"].get("quote_authorized") is not False or data["authority"].get("offer_authorized") is not False:
+        raise RuntimeError("Bob opportunity overview must not carry quote or offer authority")
+    logger.info("bob_opportunity_overview graded={} deals={}", data["graded_leads"], len(data["deals"]))
+    return data
+
+
 def accept_bob_brief_event(event_id, payload):
     response = _get_client().rpc("bob_accept_brief_event", {"p_tenant_id": os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001"), "p_event_id": event_id, "p_payload": payload}).execute()
     return response.data is True
@@ -2112,13 +2268,45 @@ def _private_journal_connection(path, statements):
         os.close(lock)
 
 
+PRICE_DROP_MIN_FRACTION = 0.01
+
+
+def is_price_drop(previous, current) -> bool:
+    if type(previous) is not int or type(current) is not int:
+        return False
+    if previous <= 0 or current <= 0 or current >= previous:
+        return False
+    return (previous - current) >= previous * PRICE_DROP_MIN_FRACTION
+
+
 def upsert_listing_candidate(data: dict):
     client = _get_client()
-    existing = client.table("properties").select("id").eq("apn", data["apn"]).limit(1).execute()
+    existing = (
+        client.table("properties")
+        .select("id,last_list_price,price_drop_count,price_reduced")
+        .eq("apn", data["apn"])
+        .limit(1)
+        .execute()
+    )
     if existing.data:
+        row = existing.data[0]
         update = {key: data[key] for key in ("days_on_market", "last_list_price", "price_reduced")}
-        client.table("properties").update(update).eq("id", existing.data[0]["id"]).execute()
-        return existing.data[0]["id"]
+        dropped = is_price_drop(row.get("last_list_price"), data.get("last_list_price"))
+        count = row.get("price_drop_count")
+        count = count if type(count) is int and count >= 0 else 0
+        if dropped:
+            count += 1
+            logger.info(
+                "price_drop apn={} previous={} current={} count={}",
+                data["apn"],
+                row.get("last_list_price"),
+                data.get("last_list_price"),
+                count,
+            )
+        update["price_drop_count"] = count
+        update["price_reduced"] = bool(update.get("price_reduced")) or dropped or bool(row.get("price_reduced"))
+        client.table("properties").update(update).eq("id", row["id"]).execute()
+        return row["id"]
     return upsert_property(data)
 
 
@@ -2396,6 +2584,29 @@ def stage_inbound_email(payload):
 
 def email_reply_is_stop(text):
     return isinstance(text, str) and text.strip().lower() in {"stop", "unsubscribe", "remove me", "do not contact me"}
+
+
+def suppress_lead_from_email_stop(thread_token):
+    if not isinstance(thread_token, str) or not 0 < len(thread_token) <= 48:
+        raise ValueError("Bounded thread token required")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    with _workflow_journal() as connection:
+        thread = connection.execute("SELECT lead_id FROM email_threads WHERE tenant=? AND token=?", (tenant, thread_token)).fetchone()
+    if thread is None:
+        raise ValueError("Verified thread binding required")
+    lead_id = thread["lead_id"]
+    try_write("email_stop_lead", mark_lead_opted_out, lead_id)
+    lead = get_lead_with_property(lead_id)
+    phone = ((lead or {}).get("owner_phone") or "").strip()
+    if not phone:
+        logger.info("email_stop_no_phone lead_id={}", lead_id)
+        return {"lead_id": lead_id, "phone_suppressed": False}
+    staged = stage_contact_suppression(tenant, phone, lead_id=lead_id, method="email_stop")
+    try_write("email_stop_dnc", add_to_dnc, tenant, phone, "email_stop")
+    if not staged and not phone_is_do_not_call(phone):
+        raise RuntimeError("Email STOP suppression was not acknowledged")
+    logger.info("email_stop_suppressed lead_id={} staged={}", lead_id, staged)
+    return {"lead_id": lead_id, "phone_suppressed": True}
 
 
 def local_lead_reply_hold(lead_id):
@@ -2878,7 +3089,7 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
     retrieved = datetime.now(timezone.utc).isoformat()
     comparables = [item for item in (data.get('comparables') or []) if isinstance(item, dict)]
     from backend.scout.scorer import rescore_with_arv
-    current = (_get_client().table('properties').select('motivation_score,move_score,equity_pct,free_and_clear,distress_type,property_type,land_use,year_built').eq('id', property_id).limit(1).execute().data or [{}])[0]
+    current = (_get_client().table('properties').select('motivation_score,move_score,equity_pct,free_and_clear,distress_type,property_type,land_use,year_built,last_list_price').eq('id', property_id).limit(1).execute().data or [{}])[0]
     _get_client().table('properties').update({
         **rescore_with_arv(current, arv),
         'estimated_arv': arv,
@@ -2890,6 +3101,8 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             'comp_count': len(comparables), 'observed_at': retrieved, 'quote_authorized': False, 'offer_authorized': False,
         },
     }).eq('id', property_id).execute()
+    from backend.comps.provenance import license_tier_for
+
     rows = []
     for item in comparables:
         reference = str(item.get('id') or item.get('formattedAddress') or '')[:300]
@@ -2897,6 +3110,7 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             continue
         rows.append({
             'tenant_id': _tenant_id(), 'subject_property_id': property_id, 'source': 'rentcast', 'source_ref': reference, 'retrieved_at': retrieved,
+            'license_tier': license_tier_for('rentcast'),
             'comp_kind': 'listing', 'address': item.get('formattedAddress'), 'list_price_cents': cents(item.get('price')),
             'listing_status': item.get('status'), 'listing_type': item.get('listingType'),
             'listed_date': (item.get('listedDate') or '')[:10] or None, 'removed_date': (item.get('removedDate') or '')[:10] or None,

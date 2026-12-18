@@ -54,7 +54,8 @@ def scrape_eviction_filings() -> list[dict]:
                     continue
 
                 lead = {
-                    "address": parties,
+                    "parties": parties,
+                    "source_ref": case_number,
                     "city": "Stockton",
                     "state": "CA",
                     "county": "San Joaquin",

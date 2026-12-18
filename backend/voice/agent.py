@@ -51,6 +51,7 @@ from backend.voice.microstate_engine import MicrostateEngine
 from backend.voice.momentum_tracker import MomentumTracker
 from backend.voice.objective_engine import ObjectiveEngine
 from backend.voice.processors.analysis_callbacks import AnalysisCallbackProcessor
+from backend.voice.processors.backchannel import BackchannelProcessor
 from backend.voice.call_brief_loader import load_brief_into_ctx
 from backend.voice.processors.bob_fact_journal import BobFactJournalProcessor
 from backend.voice.processors.context_tracker import CallContext, ContextTrackerProcessor, ContextStateProcessor
@@ -105,6 +106,10 @@ def _build_opener(call_context: dict[str, Any]) -> str:
     name = (call_context.get("owner_first_name") or "").strip()
     question = f"Am I speaking with {name}?" if name and name.lower() != "there" else "Am I speaking with the property owner?"
     return "Hey, this is Sophia, the automated assistant with San Joaquin House Buyers. " + question
+
+
+def _flag_enabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _assert_pipeline_safety(processors: list) -> None:
@@ -640,7 +645,7 @@ async def run_sophia_agent(
         runtime_orchestrator=runtime_orchestrator,
     )
     sentence_streamer = SentenceStreamProcessor()
-    ai_softener = AISoftenerProcessor()
+    ai_softener = AISoftenerProcessor(call_ctx=call_ctx)
     latency_tracker = LatencyTracker()
     ai_identity = AIIdentityProcessor(call_ctx=call_ctx)
     input_guard = InputGuardProcessor(call_ctx=call_ctx)
@@ -665,8 +670,15 @@ async def run_sophia_agent(
     )
 
     answering = _build_answering_detector(call_context, call_ctx, call_sid, boss_mode)
+
+    backchannel = BackchannelProcessor(call_ctx=call_ctx) if _flag_enabled("VOICE_BACKCHANNEL_ENABLED") else None
+    if backchannel is not None:
+        logger.info("backchannel_enabled call_sid={}", call_context.get("call_sid"))
+
     pipeline = Pipeline(
         [
+            processor
+            for processor in [
             transport.input(),
             LatencyTrackerProcessor(latency_tracker),
             stt,
@@ -684,6 +696,7 @@ async def run_sophia_agent(
             deal_heat_scorer,
             seller_profile_engine,
             microstate_engine,
+            backchannel,
             context_tracker,
             BobFactJournalProcessor(call_ctx),
             analysis_callbacks,
@@ -705,6 +718,8 @@ async def run_sophia_agent(
             transport.output(),
             bot_speaking_monitor,
             context_aggregator.assistant(),
+            ]
+            if processor is not None
         ]
     )
 
