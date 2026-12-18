@@ -95,7 +95,7 @@ def _generate_personalized_sms(lead: dict, prop: dict) -> str:
     if hot_topics:
         context_parts.append(f"Key concerns: {hot_topics}")
     if price_floor:
-        context_parts.append(f"Price they mentioned: ${int(price_floor):,}")
+        context_parts.append(f"Price they mentioned: ${int(price_floor) // 100:,}")
     if next_action:
         context_parts.append(f"Best next step: {next_action}")
 

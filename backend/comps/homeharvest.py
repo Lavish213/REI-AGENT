@@ -1,3 +1,5 @@
+import time
+
 from loguru import logger
 
 try:
@@ -6,6 +8,42 @@ try:
 except ImportError:
     _HH_AVAILABLE = False
     logger.warning("homeharvest not installed — comps fallback to assessed value")
+
+
+SCRAPE_ATTEMPTS = 3
+SCRAPE_BACKOFF_SECONDS = 1.0
+
+_SCRAPE_FAILED = object()
+
+
+def _scrape_with_retry(location: str, sleep=time.sleep):
+    last_error = None
+    for attempt in range(1, SCRAPE_ATTEMPTS + 1):
+        try:
+            return scrape_property(
+                location=location,
+                listing_type="sold",
+                past_days=90,
+                radius=0.5,
+            )
+        except Exception as error:
+            last_error = error
+            logger.warning(
+                "homeharvest scrape attempt={}/{} failed location={} error={}",
+                attempt,
+                SCRAPE_ATTEMPTS,
+                location,
+                str(error),
+            )
+            if attempt < SCRAPE_ATTEMPTS:
+                sleep(SCRAPE_BACKOFF_SECONDS * attempt)
+    logger.error(
+        "homeharvest scrape_property failed after {} attempts location={} error={}",
+        SCRAPE_ATTEMPTS,
+        location,
+        str(last_error),
+    )
+    return _SCRAPE_FAILED
 
 
 def get_comps(
@@ -19,15 +57,8 @@ def get_comps(
     if not _HH_AVAILABLE:
         return _fallback(sqft)
 
-    try:
-        df = scrape_property(
-            location=f"{address}, {city}, {state}",
-            listing_type="sold",
-            past_days=90,
-            radius=0.5,
-        )
-    except Exception as e:
-        logger.error("homeharvest scrape_property failed city={} error={}", city, str(e))
+    df = _scrape_with_retry(f"{address}, {city}, {state}")
+    if df is _SCRAPE_FAILED:
         return _fallback(sqft)
 
     if df is None or df.empty:
