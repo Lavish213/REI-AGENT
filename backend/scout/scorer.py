@@ -7,12 +7,34 @@ SCORE_HIGH_PRIORITY = 85
 SCORE_CREATE_LEAD = 50
 SCORE_DRIP_ONLY = 35
 
+VACANT_TAX_DELINQUENT_BONUS = 22
+
+SCORER_READ_FIELDS = (
+    "vacant", "absentee_owner", "free_and_clear", "pre_foreclosure", "nts_date",
+    "nod_date", "tax_year", "tax_delinquent_amount", "lien_amount", "equity_pct",
+    "auction_date", "price_reduced", "price_drop_count", "days_on_market",
+    "years_owned", "ownership_months", "owner_mailing_state", "year_built",
+)
+
+SCORER_FIELDS_WITHOUT_A_WRITER = ("tax_year", "ownership_months")
+
 _DISQUALIFY_TYPES = {
     "land", "lot", "vacant land", "acreage", "agricultural",
     "farm", "ranch", "commercial", "industrial", "mobile",
     "manufactured", "timeshare",
 }
 _DISQUALIFY_ADDRESS_TOKENS = {" lot ", " lots ", " acreage ", " land ", " parcel "}
+
+
+def _percent(value) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    if type(value) in (int, float):
+        return float(value)
+    try:
+        return float(str(value).strip().rstrip("%"))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _years_owned(prop: dict) -> float | None:
@@ -73,7 +95,7 @@ def _motivation_score(prop: dict) -> int:
     lien = (prop.get("lien_amount") or 0) / 100
     code_viol = distress == "code_violation"
     mail_state = (prop.get("owner_mailing_state") or "").upper()
-    equity_pct = prop.get("equity_pct") or 0
+    equity_pct = _percent(prop.get("equity_pct"))
 
     if nts:
         score += 65
@@ -123,6 +145,8 @@ def _motivation_score(prop: dict) -> int:
         score += 18
     if absentee and tax_del:
         score += 20
+    if vacant and tax_del:
+        score += VACANT_TAX_DELINQUENT_BONUS
     if pre_fc and equity_pct >= 50:
         score += 22
     if tax_del and free_clear:
@@ -198,7 +222,7 @@ def _compute_arv(prop: dict) -> int | None:
 
 def _deal_score(prop: dict, arv: int | None) -> int:
     score = 0
-    equity_pct = prop.get("equity_pct") or 0
+    equity_pct = _percent(prop.get("equity_pct"))
     free_clear = bool(prop.get("free_and_clear")) or prop.get("distress_type") == "free_and_clear"
 
     if free_clear:
@@ -309,3 +333,28 @@ def score_properties(properties: list[dict]) -> list[dict]:
         scored[0]["distress_score"] if scored else 0,
     )
     return scored
+
+
+def score_breakdown(prop: dict) -> dict:
+    reason = _check_disqualifiers(prop)
+    if reason:
+        return {
+            "disqualified": True,
+            "disqualified_reason": reason,
+            "motivation": 0,
+            "deal": 0,
+            "move": 0,
+            "distress_score": 0,
+        }
+    motivation = _motivation_score(prop)
+    arv = prop.get("estimated_arv") if type(prop.get("estimated_arv")) is int else None
+    deal = _deal_score(prop, arv)
+    move = _move_score(prop)
+    return {
+        "disqualified": False,
+        "disqualified_reason": None,
+        "motivation": motivation,
+        "deal": deal,
+        "move": move,
+        "distress_score": min(int(motivation * 0.65 + deal * 0.35 + move * 0.1), 100),
+    }

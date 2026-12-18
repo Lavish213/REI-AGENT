@@ -57,7 +57,7 @@ async def trigger_comps(property_id: str):
         raise HTTPException(status_code=404, detail="Property not found")
 
     from backend.comps.redfin import get_comps
-    from backend.comps.calculator import calculate_arv
+    from backend.comps.calculator import arv_is_publishable, calculate_arv
     from backend.lib.db import update_property_arv
 
     comps = get_comps(
@@ -71,7 +71,7 @@ async def trigger_comps(property_id: str):
 
     result = calculate_arv(comps, prop.get("sqft"))
 
-    if result["arv"]:
+    if arv_is_publishable(result):
         update_property_arv(
             property_id,
             result["arv"],

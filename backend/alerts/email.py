@@ -1,4 +1,5 @@
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 import pytz
@@ -87,9 +88,51 @@ def _is_in_hours() -> bool:
     return start <= now_pt.hour < end
 
 
-def send_email(to: str, subject: str, body: str, lead_id: str = "") -> bool:
-    if os.environ.get("OUTBOUND_ENABLED", "false").lower() != "true":
+HARNESS_EMAIL_RECIPIENT: ContextVar[str] = ContextVar("harness_email_recipient", default="")
+
+
+def _outbound_email_allowed(to: str) -> bool:
+    if os.environ.get("OUTBOUND_ENABLED", "false").lower() == "true":
+        return True
+    from backend.voice.synthetic_harness import harness_enabled
+    recipient = HARNESS_EMAIL_RECIPIENT.get()
+    return harness_enabled() and bool(recipient) and recipient == (to or "").strip().lower()
+
+
+def _unsubscribe_url(lead_id: str, to: str) -> str:
+    from urllib.parse import quote
+    base = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+    if not base.startswith("https://"):
+        raise ValueError("PUBLIC_URL must be an https URL for unsubscribe links")
+    return f"{base}/api/email/unsubscribe?token={quote(create_unsubscribe_token(lead_id, to.strip().lower()))}"
+
+
+def commercial_footer(lead_id: str, to: str) -> tuple[str, dict]:
+    postal = os.environ.get("BUSINESS_POSTAL_ADDRESS", "").strip()
+    if not postal:
+        raise ValueError("BUSINESS_POSTAL_ADDRESS is required for commercial email")
+    url = _unsubscribe_url(lead_id, to)
+    footer = (
+        "\n\n--\n"
+        f"{os.environ.get('BUSINESS_NAME', 'San Joaquin House Buyers')}\n"
+        f"{postal}\n"
+        f"Don't want these emails? Unsubscribe: {url}"
+    )
+    headers = {"List-Unsubscribe": f"<{url}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+    return footer, headers
+
+
+def send_email(to: str, subject: str, body: str, lead_id: str = "", commercial: bool = True) -> bool:
+    if not _outbound_email_allowed(to):
         return False
+    headers = {}
+    if commercial:
+        try:
+            footer, headers = commercial_footer(lead_id, to)
+        except (KeyError, ValueError) as error:
+            logger.error("email_compliance_footer_unavailable type={}", type(error).__name__)
+            return False
+        body = body + footer
     from backend.lib import db
     try:
         if db.email_address_is_suppressed(to) or (lead_id and db.local_lead_reply_hold(lead_id)["opted_out"]):
@@ -129,6 +172,7 @@ def send_email(to: str, subject: str, body: str, lead_id: str = "") -> bool:
                 },
                 "subject": subject,
                 "content": [{"type": "text/plain", "value": body}],
+                **({"headers": headers} if headers else {}),
                 "reply_to": {
                     "email": reply_to,
                 },
@@ -286,7 +330,7 @@ def send_weekly_report_email(report_text: str) -> bool:
         logger.warning("no owner email configured for weekly report")
         return False
     subject = f"REI Agent Weekly Report — {__import__('datetime').date.today()}"
-    return send_email(to=owner_email, subject=subject, body=report_text)
+    return send_email(to=owner_email, subject=subject, body=report_text, commercial=False)
 
 
 def start_email_scheduler(existing_scheduler: BackgroundScheduler | None = None) -> None:

@@ -96,19 +96,3 @@ def get_census_data(lat: float, lng: float) -> dict:
         logger.error("get_census_data failed lat={} lng={} error={}", lat, lng, str(e))
 
     return result
-
-
-def get_census_motivation_bonus(census_data: dict) -> int:
-    bonus = 0
-    income = census_data.get("median_household_income")
-    vacancy = census_data.get("vacancy_rate")
-    owner_rate = census_data.get("owner_occupancy_rate")
-
-    if income is not None and income < 45000:
-        bonus += 5
-    if vacancy is not None and vacancy > 0.15:
-        bonus += 8
-    if owner_rate is not None and owner_rate < 0.40:
-        bonus += 5
-
-    return bonus

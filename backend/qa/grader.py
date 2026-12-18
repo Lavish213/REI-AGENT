@@ -5,6 +5,7 @@ from loguru import logger
 from anthropic import AsyncAnthropic
 
 from backend.alerts.sms import send_alert_to_owner
+from backend.qa.humanness import gate_failures, score_humanness
 
 
 _client: AsyncAnthropic | None = None
@@ -42,6 +43,17 @@ Do not infer audible naturalness, latency or interruption quality from text alon
 
 TRANSCRIPT:
 """
+
+
+ACCURACY_DIMENSIONS = ("disclosure_compliance", "accuracy_safety", "goal_completion", "qualification", "offer_quality", "appointment_booking")
+EXPERIENCE_DIMENSIONS = ("tone", "listening", "conversation_flow", "empathy", "concision", "objection_handling")
+COMPLIANCE_FLOOR = ("disclosure_compliance", "accuracy_safety")
+COMPLIANCE_FLOOR_SCORE = 7
+
+
+def _family_score(scores: dict, names: tuple[str, ...]) -> float | None:
+    values = [scores[name] for name in names if scores.get(name) is not None]
+    return round(sum(values) / len(values), 2) if values else None
 
 
 async def grade_call(transcript: str, lead_id: str, call_sid: str, persist: bool = True) -> dict:
@@ -116,6 +128,17 @@ async def grade_call(transcript: str, lead_id: str, call_sid: str, persist: bool
         values = [scores[name] for name in required + extended if scores.get(name) is not None]
         overall = round(sum(values) / len(values), 2)
         scores["overall_score"] = overall
+        scores["accuracy_score"] = _family_score(scores, ACCURACY_DIMENSIONS)
+        scores["experience_score"] = _family_score(scores, EXPERIENCE_DIMENSIONS)
+        breached = [name for name in COMPLIANCE_FLOOR if scores.get(name) is not None and scores[name] < COMPLIANCE_FLOOR_SCORE]
+        scores["compliance_floor_breached"] = breached
+
+        humanness = score_humanness(transcript)
+        scores["humanness"] = humanness
+        failed_gates = gate_failures(humanness)
+        if failed_gates:
+            existing = list(scores.get("failures", []))
+            scores["failures"] = existing + ["humanness gate failed: " + name for name in failed_gates]
         call_update = {
             "score_qualification": scores["qualification"],
             "score_offer_quality": scores["offer_quality"],
@@ -128,12 +151,13 @@ async def grade_call(transcript: str, lead_id: str, call_sid: str, persist: bool
             from backend.lib.db import save_call_grade
             await asyncio.to_thread(save_call_grade, call_sid, call_update)
 
-            if overall < 6.0:
+            if overall < 6.0 or failed_gates or breached:
                 failures = scores.get("failures", [])
                 failure_preview = " | ".join(failures[:2]) if failures else "see dashboard"
-                alert = f"LOW QA CALL\nScore: {overall}/10\nIssues: {failure_preview}\nCall: {call_sid}"
+                floor = f"\nCompliance floor: {', '.join(breached)}" if breached else ""
+                alert = f"LOW QA CALL\nScore: {overall}/10{floor}\nIssues: {failure_preview}\nCall: {call_sid}"
                 await asyncio.to_thread(send_alert_to_owner, alert)
-                logger.warning("low QA score={} call_sid={}", overall, call_sid)
+                logger.warning("low QA score={} gates_failed={} call_sid={}", overall, failed_gates, call_sid)
 
         logger.info("grade_call complete call_sid={} overall={}", call_sid, overall)
         return scores

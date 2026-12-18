@@ -8,6 +8,26 @@ from supabase import create_client, Client, ClientOptions
 
 TABLES = frozenset({'leads', 'properties', 'calls', 'contacts', 'comps', 'offers', 'sms_messages', 'email_sends', 'email_events', 'followups', 'campaigns', 'deal_blast_sends', 'phone_pool_health', 'dnc_list', 'cash_buyers', 'intel_packets', 'packet_events', 'decision_records', 'bob_feedback_events', 'transcript_chunks', 'call_events', 'approval_requests', 'operator_queries', 'tool_gate_log', 'workflows', 'traces', 'eval_runs', 'latency_benchmarks', 'compliance_log', 'suppression_events', 'source_candidates', 'email_suppressions', 'email_reply_events', 'provider_delivery_messages', 'provider_delivery_events'})
 
+_OUTBOUND_QUEUE_LIMIT_DEFAULT = 500
+
+
+def _outbound_queue_limit() -> int:
+    raw = os.environ.get("OUTBOUND_QUEUE_LIMIT", "").strip()
+    if not raw:
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    try:
+        parsed = int(raw)
+    except ValueError:
+        logger.warning("outbound_queue_limit_invalid using_default={}", _OUTBOUND_QUEUE_LIMIT_DEFAULT)
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    if parsed < 1:
+        logger.warning("outbound_queue_limit_out_of_range using_default={}", _OUTBOUND_QUEUE_LIMIT_DEFAULT)
+        return _OUTBOUND_QUEUE_LIMIT_DEFAULT
+    return parsed
+
+
+_OUTBOUND_QUEUE_LIMIT = _outbound_queue_limit()
+
 
 class ScopedQuery:
     def __init__(self, raw, table, tenant):
@@ -69,13 +89,31 @@ class ScopedQuery:
         return response
 
 
+DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001'
+_UUID_PATTERN = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+
+class TenantConfigurationError(ValueError):
+    pass
+
+
+def configured_tenant_id() -> str:
+    tenant = os.environ.get('TENANT_ID', '').strip() or DEFAULT_TENANT_ID
+    if not _UUID_PATTERN.fullmatch(tenant):
+        raise TenantConfigurationError('TENANT_ID must be a lowercase canonical UUID')
+    return tenant
+
+
+def is_uuid(value) -> bool:
+    return isinstance(value, str) and _UUID_PATTERN.fullmatch(value.strip().lower()) is not None
+
+
 class TenantClient:
     def __init__(self, raw):
         self.raw = raw
 
     def table(self, name):
-        tenant = os.environ.get('TENANT_ID', '00000000-0000-0000-0000-000000000001').strip()
-        return ScopedQuery(self.raw, name, tenant) if name in TABLES else self.raw.table(name)
+        return ScopedQuery(self.raw, name, configured_tenant_id()) if name in TABLES else self.raw.table(name)
 
     def __getattr__(self, name):
         return getattr(self.raw, name)
@@ -184,6 +222,14 @@ def update_lead_stage(lead_id: str, stage: str) -> None:
 
 def insert_call(data: dict) -> str | None:
     client = _get_client()
+    call_sid = data.get("signalwire_call_id")
+    if call_sid:
+        call_id = record_call_lifecycle(data.get("lead_id"), call_sid, data.get("direction"), None)
+        fields = {key: value for key, value in data.items() if key not in {"lead_id", "signalwire_call_id", "direction", "created_at", "tenant_id"}}
+        if fields:
+            client.table("calls").update(fields).eq("id", call_id).execute()
+        logger.info("insert_call lead_id={} call_id={} correlated=true", data.get("lead_id"), call_id)
+        return call_id
     response = client.table("calls").insert(data).execute()
     call_id = response.data[0]["id"] if response.data else None
     logger.info("insert_call lead_id={} call_id={}", data.get("lead_id"), call_id)
@@ -255,9 +301,17 @@ def update_lead_contact_attempt(lead_id: str) -> None:
 
 
 def insert_comp(data: dict) -> None:
+    from backend.comps.provenance import license_tier_for
+
+    payload = dict(data)
+    payload.setdefault("license_tier", license_tier_for(payload.get("source")))
     client = _get_client()
-    client.table("comps").insert(data).execute()
-    logger.debug("insert_comp property_id={}", data.get("subject_property_id"))
+    client.table("comps").insert(payload).execute()
+    logger.debug(
+        "insert_comp property_id={} license_tier={}",
+        payload.get("subject_property_id"),
+        payload.get("license_tier"),
+    )
 
 
 def get_comps_by_property(property_id: str) -> list[dict]:
@@ -393,6 +447,10 @@ def get_leads_for_outbound(min_score: int = 50) -> list[dict]:
         .eq("callable", True)
         .eq("dnc_blocked", False)
         .or_(f"last_called_at.lte.{cutoff},last_called_at.is.null")
+        .order("priority_callback", desc=True)
+        .order("escalated", desc=True)
+        .order("composite_score", desc=True)
+        .limit(_OUTBOUND_QUEUE_LIMIT)
         .execute()
     )
     results = [
@@ -402,8 +460,18 @@ def get_leads_for_outbound(min_score: int = 50) -> list[dict]:
         and (r.get("properties") or {}).get("callable_phones")
     ]
     results.sort(
-        key=lambda r: r.get("composite_score") or (r.get("properties") or {}).get("distress_score", 0),
+        key=lambda r: (
+            1 if r.get("priority_callback") else 0,
+            1 if r.get("escalated") else 0,
+            r.get("composite_score") or (r.get("properties") or {}).get("distress_score", 0),
+        ),
         reverse=True,
+    )
+    logger.info(
+        "outbound_queue total={} priority_callback={} escalated={}",
+        len(results),
+        sum(1 for r in results if r.get("priority_callback")),
+        sum(1 for r in results if r.get("escalated")),
     )
     return results
 
@@ -756,7 +824,7 @@ def insert_transcript_chunks(call_id: str, lead_id: str | None, chunks: list[dic
         }
         for c in chunks
     ]
-    client.table("transcript_chunks").insert(rows).execute()
+    client.table("transcript_chunks").upsert(rows, on_conflict="call_id,sequence_order").execute()
     logger.info("insert_transcript_chunks call_id={} count={}", call_id, len(rows))
 
 
@@ -1517,14 +1585,53 @@ def warm_database() -> None:
     _get_client().table("leads").select("id").limit(1).execute()
 
 
-def save_recording_metadata(call_sid: str, recording_url: str, recording_sid: str, duration: int) -> None:
-    if not call_sid or not recording_url:
+CALL_STATUSES = frozenset({"queued", "initiated", "ringing", "in-progress", "answered", "completed", "busy", "no-answer", "failed", "canceled"})
+_CALL_SID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def _call_identity(lead_id: str | None, call_sid: str) -> tuple[str, str | None]:
+    if not isinstance(call_sid, str) or not _CALL_SID_PATTERN.fullmatch(call_sid):
+        raise ValueError("Invalid provider call ID")
+    if lead_id is not None and not is_uuid(lead_id):
+        raise ValueError("Lead ID must be a UUID")
+    return configured_tenant_id(), lead_id.strip().lower() if lead_id else None
+
+
+def record_call_lifecycle(lead_id: str | None, call_sid: str, direction: str | None, status: str | None, duration: int = 0) -> str:
+    tenant, lead = _call_identity(lead_id, call_sid)
+    if direction is not None and direction not in ("inbound", "outbound"):
+        raise ValueError("Invalid call direction")
+    if status is not None and status not in CALL_STATUSES:
+        raise ValueError("Invalid provider call status")
+    call_id = _get_client().rpc("record_call_lifecycle", {
+        "p_tenant_id": tenant,
+        "p_lead_id": lead,
+        "p_call_sid": call_sid,
+        "p_direction": direction,
+        "p_status": status,
+        "p_duration": max(0, int(duration or 0)),
+    }).execute().data
+    if not call_id:
+        raise RuntimeError("Call lifecycle persistence was not confirmed")
+    logger.info("call_lifecycle_recorded call_id={} status={}", call_id, status)
+    return call_id
+
+
+def save_recording_metadata(lead_id: str | None, call_sid: str, recording_url: str, recording_sid: str, duration: int) -> str:
+    if not recording_url:
         raise ValueError("Recording requires a provider call ID and URL")
-    _get_client().table("calls").update({
-        "recording_url": recording_url,
-        "recording_sid": recording_sid,
-        "recording_duration_seconds": max(0, duration),
-    }).eq("signalwire_call_id", call_sid).execute()
+    tenant, lead = _call_identity(lead_id, call_sid)
+    call_id = _get_client().rpc("record_call_recording", {
+        "p_tenant_id": tenant,
+        "p_lead_id": lead,
+        "p_call_sid": call_sid,
+        "p_recording_url": recording_url,
+        "p_recording_sid": recording_sid,
+        "p_duration": max(0, int(duration or 0)),
+    }).execute().data
+    if not call_id:
+        raise RuntimeError("Recording persistence was not confirmed")
+    return call_id
 
 
 def save_call_grade(call_sid: str, values: dict) -> None:
@@ -1745,6 +1852,26 @@ def bob_integration_health():
     if not isinstance(response.data, dict) or response.data.get("contract_version") != "2.1" or response.data.get("backend") != "REI-AGENT":
         raise RuntimeError("Bob schema contract missing or incompatible")
     return response.data
+
+
+_OPPORTUNITY_DEAL_LIMIT = 25
+_OPPORTUNITY_REQUIRED = ("graded_leads", "blocked_leads", "economics_unknown_leads", "by_readiness", "by_grade", "by_evidence_confidence", "by_lockout_class", "deals", "authority")
+
+
+def bob_opportunity_overview(limit: int = _OPPORTUNITY_DEAL_LIMIT) -> dict:
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise TypeError("Opportunity deal limit must be an integer")
+    if not 1 <= limit <= 100:
+        raise ValueError("Opportunity deal limit must be between 1 and 100")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    response = _get_client().rpc("bob_opportunity_overview", {"p_tenant_id": tenant, "p_limit": limit}).execute()
+    data = response.data
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or any(key not in data for key in _OPPORTUNITY_REQUIRED) or not isinstance(data["deals"], list) or not isinstance(data["authority"], dict):
+        raise RuntimeError("Bob opportunity contract missing or incompatible")
+    if data["authority"].get("quote_authorized") is not False or data["authority"].get("offer_authorized") is not False:
+        raise RuntimeError("Bob opportunity overview must not carry quote or offer authority")
+    logger.info("bob_opportunity_overview graded={} deals={}", data["graded_leads"], len(data["deals"]))
+    return data
 
 
 def accept_bob_brief_event(event_id, payload):
@@ -2047,13 +2174,45 @@ def _private_journal_connection(path, statements):
         os.close(lock)
 
 
+PRICE_DROP_MIN_FRACTION = 0.01
+
+
+def is_price_drop(previous, current) -> bool:
+    if type(previous) is not int or type(current) is not int:
+        return False
+    if previous <= 0 or current <= 0 or current >= previous:
+        return False
+    return (previous - current) >= previous * PRICE_DROP_MIN_FRACTION
+
+
 def upsert_listing_candidate(data: dict):
     client = _get_client()
-    existing = client.table("properties").select("id").eq("apn", data["apn"]).limit(1).execute()
+    existing = (
+        client.table("properties")
+        .select("id,last_list_price,price_drop_count,price_reduced")
+        .eq("apn", data["apn"])
+        .limit(1)
+        .execute()
+    )
     if existing.data:
+        row = existing.data[0]
         update = {key: data[key] for key in ("days_on_market", "last_list_price", "price_reduced")}
-        client.table("properties").update(update).eq("id", existing.data[0]["id"]).execute()
-        return existing.data[0]["id"]
+        dropped = is_price_drop(row.get("last_list_price"), data.get("last_list_price"))
+        count = row.get("price_drop_count")
+        count = count if type(count) is int and count >= 0 else 0
+        if dropped:
+            count += 1
+            logger.info(
+                "price_drop apn={} previous={} current={} count={}",
+                data["apn"],
+                row.get("last_list_price"),
+                data.get("last_list_price"),
+                count,
+            )
+        update["price_drop_count"] = count
+        update["price_reduced"] = bool(update.get("price_reduced")) or dropped or bool(row.get("price_reduced"))
+        client.table("properties").update(update).eq("id", row["id"]).execute()
+        return row["id"]
     return upsert_property(data)
 
 
@@ -2090,8 +2249,11 @@ def dashboard_business_source(lead_id):
     return {"lead": lead, "appointment": reservation, "offers": get_offers_for_lead(lead_id)[:20], "followups": _get_client().table('followups').select('id,state,scheduled_at,followup_type').eq('lead_id', lead_id).order('scheduled_at').limit(20).execute().data or [], "email_replies": _get_client().table('email_reply_events').select('id,body,created_at').eq('lead_id', lead_id).order('created_at', desc=True).limit(20).execute().data or []}
 
 
-def dashboard_lead_refresh_ids(offset=0):
-    rows = _get_client().table("leads").select("id").eq("tenant_id", os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")).order("id").range(offset, offset + 99).execute().data
+def dashboard_lead_refresh_ids(offset=0, changed_since=None):
+    query = _get_client().table("leads").select("id").eq("tenant_id", os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001"))
+    if changed_since:
+        query = query.gt("updated_at", changed_since)
+    rows = query.order("id").range(offset, offset + 99).execute().data
     return [row['id'] for row in rows if row.get('id')]
 
 
@@ -2328,6 +2490,29 @@ def stage_inbound_email(payload):
 
 def email_reply_is_stop(text):
     return isinstance(text, str) and text.strip().lower() in {"stop", "unsubscribe", "remove me", "do not contact me"}
+
+
+def suppress_lead_from_email_stop(thread_token):
+    if not isinstance(thread_token, str) or not 0 < len(thread_token) <= 48:
+        raise ValueError("Bounded thread token required")
+    tenant = os.environ.get("TENANT_ID", "00000000-0000-0000-0000-000000000001")
+    with _workflow_journal() as connection:
+        thread = connection.execute("SELECT lead_id FROM email_threads WHERE tenant=? AND token=?", (tenant, thread_token)).fetchone()
+    if thread is None:
+        raise ValueError("Verified thread binding required")
+    lead_id = thread["lead_id"]
+    try_write("email_stop_lead", mark_lead_opted_out, lead_id)
+    lead = get_lead_with_property(lead_id)
+    phone = ((lead or {}).get("owner_phone") or "").strip()
+    if not phone:
+        logger.info("email_stop_no_phone lead_id={}", lead_id)
+        return {"lead_id": lead_id, "phone_suppressed": False}
+    staged = stage_contact_suppression(tenant, phone, lead_id=lead_id, method="email_stop")
+    try_write("email_stop_dnc", add_to_dnc, tenant, phone, "email_stop")
+    if not staged and not phone_is_do_not_call(phone):
+        raise RuntimeError("Email STOP suppression was not acknowledged")
+    logger.info("email_stop_suppressed lead_id={} staged={}", lead_id, staged)
+    return {"lead_id": lead_id, "phone_suppressed": True}
 
 
 def local_lead_reply_hold(lead_id):
@@ -2822,6 +3007,8 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             'comp_count': len(comparables), 'observed_at': retrieved, 'quote_authorized': False, 'offer_authorized': False,
         },
     }).eq('id', property_id).execute()
+    from backend.comps.provenance import license_tier_for
+
     rows = []
     for item in comparables:
         reference = str(item.get('id') or item.get('formattedAddress') or '')[:300]
@@ -2829,6 +3016,7 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             continue
         rows.append({
             'tenant_id': _tenant_id(), 'subject_property_id': property_id, 'source': 'rentcast', 'source_ref': reference, 'retrieved_at': retrieved,
+            'license_tier': license_tier_for('rentcast'),
             'comp_kind': 'listing', 'address': item.get('formattedAddress'), 'list_price_cents': cents(item.get('price')),
             'listing_status': item.get('status'), 'listing_type': item.get('listingType'),
             'listed_date': (item.get('listedDate') or '')[:10] or None, 'removed_date': (item.get('removedDate') or '')[:10] or None,
@@ -2984,3 +3172,61 @@ def store_imported_lead_contacts(lead_id, phone=None, email=None):
         values['owner_email'] = email.strip().lower()
     if len(values) > 1:
         _get_client().table('leads').update(values).eq('id', lead_id).execute()
+
+
+def claim_synthetic_harness_run(worker: str) -> dict | None:
+    rows = _get_client().rpc("claim_synthetic_harness_run", {"p_worker": worker, "p_max_active_calls": 2}).execute().data or []
+    return rows[0] if rows else None
+
+
+def update_synthetic_harness_run(run_id: str, status: str | None, patch: dict) -> dict:
+    if not is_uuid(run_id):
+        raise ValueError("Harness run ID must be a UUID")
+    row = _get_client().rpc("update_synthetic_harness_run", {"p_id": run_id, "p_status": status, "p_patch": patch}).execute().data
+    if not row:
+        raise RuntimeError("Harness run update was not confirmed")
+    return row
+
+
+def get_synthetic_harness_run(run_id: str) -> dict | None:
+    if not is_uuid(run_id):
+        return None
+    row = _get_client().rpc("get_synthetic_harness_run", {"p_id": run_id}).execute().data
+    return row if isinstance(row, dict) and row.get("id") else None
+
+
+def synthetic_inbound_calls_since(since_iso: str) -> list[dict]:
+    return _get_client().table("calls").select("id,signalwire_call_id,transcript,provider_status,duration_seconds,created_at").eq("direction", "inbound").gte("created_at", since_iso).order("created_at").limit(50).execute().data or []
+
+
+def synthetic_call_markers_since(since_iso: str) -> dict:
+    rows = _get_client().table("synthetic_harness_runs").select("id,result").eq("kind", "call").gte("created_at", since_iso).limit(200).execute().data or []
+    return {row["id"]: (row.get("result") or {}).get("markers") or [] for row in rows}
+
+
+def suppression_recorded_since(since_iso: str, call_sid: str | None = None, contact_point: str | None = None) -> bool:
+    query = _get_client().table("suppression_events").select("id").gte("occurred_at", since_iso)
+    if call_sid:
+        query = query.eq("call_sid", call_sid)
+    if contact_point:
+        query = query.eq("contact_point", contact_point)
+    return bool(query.limit(1).execute().data)
+
+
+def harness_voicemail_already_placed(run_id: str) -> bool:
+    rows = _get_client().table("synthetic_harness_runs").select("id,result").eq("kind", "voicemail").neq("id", run_id).limit(50).execute().data or []
+    return any((row.get("result") or {}).get("call_sid") for row in rows)
+
+
+def harness_call_evidence(call_sid: str) -> dict:
+    client = _get_client()
+    event = client.table("provider_call_events").select("outcome,duration_seconds").eq("call_sid", call_sid).limit(1).execute().data or []
+    row = client.table("calls").select("id,transcript,provider_status,duration_seconds").eq("signalwire_call_id", call_sid).limit(1).execute().data or []
+    return {"provider_event": event[0] if event else None, "call_row": row[0] if row else None}
+
+
+def call_transcript(call_id: str) -> str:
+    if not is_uuid(call_id):
+        raise ValueError("Call ID must be a UUID")
+    rows = _get_client().table("calls").select("transcript").eq("id", call_id).limit(1).execute().data or []
+    return (rows[0].get("transcript") or "") if rows else ""
