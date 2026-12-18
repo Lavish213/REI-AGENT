@@ -33,6 +33,14 @@ def _run_daily_drip_triggers() -> None:
         logger.exception("run_daily_drip_triggers failed error={}", str(e))
 
 
+def _run_buyer_discovery() -> None:
+    try:
+        from backend.scout.cash_buyer_scraper import run_buyer_discovery
+        logger.info("buyer_discovery result={}", run_buyer_discovery())
+    except Exception as e:
+        logger.exception("buyer_discovery failed error={}", str(e))
+
+
 def _run_scout() -> None:
     try:
         from backend.scout.cron import run_scout_cycle
@@ -252,6 +260,17 @@ async def _application_lifespan(app: FastAPI):
         hour="5",
         minute="17",
         id="realtyapi_pricing",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    outbound_scheduler.add_job(
+        _run_buyer_discovery,
+        "cron",
+        day_of_week="mon",
+        hour="5",
+        minute="30",
+        id="buyer_discovery",
         replace_existing=True,
         max_instances=1,
     )

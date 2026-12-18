@@ -194,3 +194,29 @@ def test_disqualified_property_has_no_price_instead_of_zero(monkeypatch):
     assert scorer.calculate_distress_score(prop) == 0
     assert prop['deal_viable'] is False
     assert prop['estimated_arv'] is None and prop['mao'] is None and prop['arv_confidence'] is None
+
+
+def test_update_property_arv_records_basis(monkeypatch):
+    from backend.lib import db
+    sent = {}
+
+    class Q:
+        def update(self, payload):
+            sent.update(payload)
+            return self
+
+        def eq(self, *a):
+            return self
+
+        def execute(self):
+            return None
+
+    class C:
+        def table(self, name):
+            return Q()
+
+    monkeypatch.setattr(db, '_get_client', lambda: C())
+    db.update_property_arv('p', 31500000, 19550000, 'MEDIUM', basis={'arv_basis': 'renovated', 'typical_value': 30000000, 'renovated_high': 33000000.5})
+    diag = sent['valuation_diagnostic']
+    assert diag['arv_basis'] == 'renovated' and diag['typical_value_cents'] == 30000000
+    assert 'renovated_high_cents' not in diag

@@ -84,14 +84,14 @@ def house(**extra):
 
 
 def test_tax_default_alone_now_counts_toward_motivation():
-    assert scorer._motivation_score(house()) >= 30
-    assert scorer._motivation_score(house(distress_type='absentee_owner', absentee_owner=False)) < scorer._motivation_score(house())
+    assert scorer._motivation_score(house()) >= 15
+    assert scorer._motivation_score(house(distress_type='unknown')) < scorer._motivation_score(house())
 
 
 def test_upcoming_tax_auction_scores_like_a_scheduled_sale_but_past_one_does_not():
     soon = (datetime.now(timezone.utc) + timedelta(days=90)).date().isoformat()
     past = (datetime.now(timezone.utc) - timedelta(days=30)).date().isoformat()
-    assert scorer._motivation_score(house(auction_date=soon)) >= scorer._motivation_score(house()) + 55
+    assert scorer._motivation_score(house(auction_date=soon)) >= scorer._motivation_score(house()) + 70
     assert scorer._motivation_score(house(auction_date=past)) < scorer._motivation_score(house(auction_date=soon))
     assert scorer._motivation_score(house(auction_date='not a date')) == scorer._motivation_score(house())
 

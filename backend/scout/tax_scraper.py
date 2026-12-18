@@ -8,6 +8,8 @@ import pdfplumber
 from bs4 import BeautifulSoup
 from loguru import logger
 
+from backend.scout.assessor_signals import apply_signals, owner_parcel_count
+
 
 SJGOV_AUCTION_URL = "https://www.sjgov.org/department/ttc/tax/redemption/public-auction"
 SJGOV_ANNOUNCEMENTS_URL = "https://www.sanjoaquin.gov/department/ttc/tax/general-tax/announcements"
@@ -262,6 +264,7 @@ def scrape_tax_delinquent(limit: int | None = None) -> list[dict[str, Any]]:
             attrs = _fetch_parcel(apn_clean, client)
             if attrs:
                 prop = _to_property(attrs, apn_clean, entry)
+                apply_signals(prop, attrs, owner_parcel_count(attrs.get("OWNENAME"), client, SJMAP_QUERY_URL))
                 if prop.get("address"):
                     properties.append(prop)
             if i > 0 and i % 50 == 0:
@@ -269,3 +272,4 @@ def scrape_tax_delinquent(limit: int | None = None) -> list[dict[str, Any]]:
             time.sleep(_REQUEST_DELAY)
     logger.info("scrape_tax_delinquent complete total={} unmapped={}", len(properties), unmapped)
     return properties
+

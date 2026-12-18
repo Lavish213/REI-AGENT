@@ -11,7 +11,15 @@ from backend.lib.db import (
     upsert_property,
     insert_lead,
     get_lead_by_property,
+    get_property_by_apn,
+    merge_with_stored,
+    get_property_source_labels,
+    record_property_source,
+    list_delta,
 )
+from backend.alerts.formatter import format_change_alert
+from backend.scout.sources import may_create_leads
+from backend.scout.trustee_notices import run_trustee_notices
 from backend.scout.parser import parse_csv
 from backend.scout.scorer import score_properties
 from backend.alerts.formatter import format_lead_alert
@@ -44,13 +52,64 @@ def _get_latest_csv() -> str | None:
     return os.path.join(DATA_DIR, csvs[0])
 
 
+def source_label_for(path: str | None, kind: str = "csv") -> str | None:
+    if not path:
+        return None
+    name = os.path.splitext(os.path.basename(path))[0].strip().lower()
+    return f"{kind}:{name}" if name else None
+
+
+def merge_stored_rows(rows: list[dict], source_label: str | None = None) -> list[dict]:
+    merged = []
+    for row in rows:
+        try:
+            stored = get_property_by_apn(row.get("apn")) if row.get("apn") else None
+        except Exception as error:
+            logger.warning("scout_stored_lookup_failed type={}", type(error).__name__)
+            stored = None
+        labels = set()
+        if stored and stored.get("id"):
+            try:
+                labels = get_property_source_labels(stored["id"])
+            except Exception as error:
+                logger.warning("scout_source_lookup_failed type={}", type(error).__name__)
+        delta = list_delta(stored, row, labels, source_label)
+        out = merge_with_stored(row, stored)
+        if source_label:
+            out["_source_label"] = source_label
+            out["source_count"] = max(len(labels | {source_label}), 1)
+        out["last_delta"] = delta
+        merged.append(out)
+    return merged
+
+
+def save_source(prop: dict, property_id: str) -> None:
+    label = prop.get("_source_label")
+    if not label:
+        return
+    try:
+        record_property_source(property_id, label, prop.get("distress_type"))
+    except Exception as error:
+        logger.warning("scout_source_save_failed type={}", type(error).__name__)
+
+
+def send_change_alert(prop: dict) -> bool | None:
+    if not ALERT_PHONE or prop.get("last_delta") not in ("stacked", "status_changed"):
+        return None
+    try:
+        return bool(send_sms(to=ALERT_PHONE, body=format_change_alert(prop)))
+    except Exception as error:
+        logger.warning("scout_change_alert_failed type={}", type(error).__name__)
+        return False
+
+
 def run_scout() -> dict:
     from backend.lib import db
-    report = {'status': 'ok', 'upserted': 0, 'leads_confirmed': 0, 'alerts_accepted': 0, 'alerts_failed': 0, 'record_errors': 0, 'contact_errors': 0}
+    report = {'status': 'ok', 'upserted': 0, 'leads_confirmed': 0, 'alerts_accepted': 0, 'change_alerts_accepted': 0, 'alerts_failed': 0, 'record_errors': 0, 'contact_errors': 0}
     csv_path = _get_latest_csv()
     if not csv_path:
         return {**report, 'status': 'unconfigured'}
-    scored = score_properties(parse_csv(csv_path))
+    scored = score_properties(merge_stored_rows(parse_csv(csv_path), source_label_for(csv_path)))
     if not scored:
         return {**report, 'status': 'empty'}
     for original in scored:
@@ -60,7 +119,15 @@ def run_scout() -> dict:
             if not property_id or prop.get('id') != property_id:
                 raise RuntimeError('Property persistence unconfirmed')
             report['upserted'] += 1
-            if prop['distress_score'] < MIN_ALERT_SCORE or get_lead_by_property(property_id):
+            save_source(prop, property_id)
+            existing_lead = get_lead_by_property(property_id)
+            if not existing_lead and not may_create_leads('csv_propwire', would_have=f"lead for apn={prop.get('apn')}"):
+                continue
+            if existing_lead or prop['distress_score'] < MIN_ALERT_SCORE:
+                if existing_lead or prop['distress_score'] >= MIN_ALERT_SCORE // 2:
+                    changed = send_change_alert(prop)
+                    if changed is not None:
+                        report['change_alerts_accepted' if changed else 'alerts_failed'] += 1
                 continue
             lead_id = insert_lead(property_id)
             if not lead_id:
@@ -141,6 +208,9 @@ def run_tax_scraper() -> dict:
             report['viable'] += 1
             if prop['distress_score'] < TAX_LEAD_MIN_SCORE or get_lead_by_property(property_id):
                 continue
+            source_key = 'sjgov_tax_auction' if prop.get('auction_date') else 'sjgov_tax_default'
+            if not may_create_leads(source_key, would_have=f"lead for apn={prop.get('apn')}"):
+                continue
             lead_id = insert_lead(property_id)
             if not lead_id:
                 raise RuntimeError('Lead persistence unconfirmed')
@@ -177,7 +247,9 @@ def start_scheduler() -> None:
     schedule.every().day.at("06:00").do(_safe(run_rss_scraper))
     schedule.every().day.at("07:00").do(_safe(run_social_scraper))
     schedule.every().day.at("07:00").do(_safe(run_crmls_scraper))
+    schedule.every().monday.at("04:23").do(_safe(run_tax_scraper))
     schedule.every().day.at("08:00").do(_safe(run_daily_drip_triggers))
+    schedule.every().day.at("06:30").do(_safe(run_trustee_notices))
     _safe(run_scout)()
     while True:
         schedule.run_pending()
