@@ -238,7 +238,10 @@ def upsert_property(data: dict) -> str:
             payload["distress_type"] = stronger_distress_type(stored.get("distress_type"), payload["distress_type"])
     for field in ("estimated_arv", "mao"):
         require_price_cents(field, payload.get(field))
-    if payload.get("estimated_arv") is None:
+    if payload.get("deal_viable") is False:
+        for field in ("estimated_arv", "mao", "arv_confidence"):
+            payload[field] = None
+    elif not payload.get("estimated_arv"):
         for field in ("estimated_arv", "mao", "arv_confidence"):
             payload.pop(field, None)
     client = _get_client()
@@ -274,6 +277,21 @@ def get_new_properties_since(hours: int) -> list[dict]:
     )
     logger.debug("get_new_properties_since hours={} count={}", hours, len(response.data))
     return response.data
+
+
+PROPERTY_SIGNAL_COLUMNS = 'apn,free_and_clear,vacant,absentee_owner,equity_pct,estimated_equity,open_mortgage_balance,last_sale_date,last_sale_amount,ownership_months,years_owned,owner_mailing_state,property_type,land_use,pre_foreclosure,nod_date,nts_date,lien_amount,estimated_arv,arv_confidence'
+
+
+def get_properties_by_apns(apns: list[str]) -> dict[str, dict]:
+    found: dict[str, dict] = {}
+    unique = sorted({apn for apn in apns if isinstance(apn, str) and apn})
+    for start in range(0, len(unique), 200):
+        chunk = unique[start:start + 200]
+        rows = _get_client().table('properties').select(PROPERTY_SIGNAL_COLUMNS).in_('apn', chunk).execute().data or []
+        for row in rows:
+            if row.get('apn'):
+                found[row['apn']] = row
+    return found
 
 
 def insert_lead(property_id: str) -> str:
@@ -3116,6 +3134,96 @@ def save_rentcast_valuation(property_id: str, data: dict) -> int:
             'listed_date': (item.get('listedDate') or '')[:10] or None, 'removed_date': (item.get('removedDate') or '')[:10] or None,
             'beds': item.get('bedrooms'), 'baths': item.get('bathrooms'), 'sqft': item.get('squareFootage'),
             'year_built': item.get('yearBuilt'), 'distance_miles': item.get('distance'), 'correlation': item.get('correlation'),
+        })
+    if rows:
+        _get_client().table('comps').upsert(rows, on_conflict='subject_property_id,source,source_ref').execute()
+    return len(rows)
+
+
+REALTYAPI_HARD_CAP = 250
+REALTYAPI_SKIP_LABELS = ('realtyapi_no_data', 'realtyapi_thin_comps')
+
+
+def reserve_realtyapi_call(property_id: str | None, search_zip: str, cap: int) -> int | None:
+    bounded = max(0, min(int(cap), REALTYAPI_HARD_CAP))
+    response = _get_client().rpc('reserve_realtyapi_call', {'p_tenant': _tenant_id(), 'p_property': property_id, 'p_zip': search_zip, 'p_cap': bounded}).execute()
+    value = response.data
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def finish_realtyapi_call(call_id: int, http_status: int | None, outcome: str) -> None:
+    _get_client().rpc('finish_realtyapi_call', {'p_id': call_id, 'p_http_status': http_status, 'p_outcome': outcome}).execute()
+
+
+def realtyapi_usage() -> dict:
+    data = _get_client().rpc('realtyapi_usage', {}).execute().data
+    if not isinstance(data, dict) or not isinstance(data.get('used'), int):
+        raise RuntimeError('RealtyAPI usage unavailable')
+    return data
+
+
+def realtyapi_candidates(limit: int) -> list[dict]:
+    rows = (
+        _get_client().table('properties')
+        .select('id,address,city,state,zip,beds,baths,sqft,property_type,land_use,distress_score,deal_viable,arv_confidence')
+        .is_('estimated_arv', 'null')
+        .order('distress_score', desc=True)
+        .limit(1000)
+        .execute().data or []
+    )
+    eligible = [
+        row for row in rows
+        if row.get('deal_viable') is True and row.get('address') and re.fullmatch(r'\d{5}', str(row.get('zip') or '').strip()[:5] or 'x')
+        and isinstance(row.get('sqft'), int) and row['sqft'] > 0 and row.get('arv_confidence') not in REALTYAPI_SKIP_LABELS
+    ]
+    return eligible[:limit]
+
+
+def mark_realtyapi_result(property_id: str, label: str) -> None:
+    if label not in REALTYAPI_SKIP_LABELS:
+        raise ValueError('Invalid RealtyAPI label')
+    _get_client().table('properties').update({'arv_confidence': label}).eq('id', property_id).execute()
+
+
+def save_realtyapi_valuation(property_id: str, valuation: dict, comps: list[dict]) -> int:
+    from backend.comps.provenance import license_tier_for
+    arv = valuation.get('arv')
+    mao = valuation.get('mao')
+    if isinstance(arv, bool) or not isinstance(arv, int) or arv <= 0:
+        raise ValueError('RealtyAPI valuation has no usable ARV')
+    require_price_cents('estimated_arv', arv)
+    if isinstance(mao, bool) or not isinstance(mao, int) or mao != max(0, arv * 70 // 100 - 2500000):
+        mao = max(0, arv * 70 // 100 - 2500000)
+    require_price_cents('mao', mao)
+    retrieved = datetime.now(timezone.utc).isoformat()
+    from backend.scout.scorer import rescore_with_arv
+    current = (_get_client().table('properties').select('motivation_score,move_score,equity_pct,free_and_clear,distress_type,property_type,land_use,year_built').eq('id', property_id).limit(1).execute().data or [{}])[0]
+    _get_client().table('properties').update({
+        **rescore_with_arv(current, arv),
+        'estimated_arv': arv,
+        'mao': mao,
+        'arv_confidence': f"realtyapi_{valuation.get('confidence', 'low')}",
+        'valuation_diagnostic': {
+            'method': 'realtyapi_redfin_sold_comps', 'basis': 'recorded_sales_same_zip', 'arv_cents': arv, 'mao_cents': mao,
+            'comp_count': valuation.get('comp_count'), 'price_per_sqft_cents': valuation.get('price_per_sqft'),
+            'price_variance': valuation.get('price_variance'), 'comp_strength': valuation.get('comp_strength'),
+            'sold_window': valuation.get('sold_window'), 'observed_at': retrieved, 'quote_authorized': False, 'offer_authorized': False,
+        },
+    }).eq('id', property_id).execute()
+    rows = []
+    for comp in comps:
+        reference = str(comp.get('sale_id') or comp.get('address') or '')[:300]
+        price = comp.get('sold_price')
+        sqft = comp.get('sqft')
+        if not reference or not isinstance(price, int) or price <= 0:
+            continue
+        price_cents = price * 100
+        rows.append({
+            'tenant_id': _tenant_id(), 'subject_property_id': property_id, 'source': 'realtyapi_redfin', 'source_ref': reference, 'retrieved_at': retrieved,
+            'comp_kind': 'sale', 'address': comp.get('address'), 'sold_price': price_cents, 'sold_date': comp.get('sold_date'),
+            'beds': comp.get('beds'), 'baths': comp.get('baths'), 'sqft': sqft, 'year_built': comp.get('year_built'),
+            'price_per_sqft': price_cents // sqft if isinstance(sqft, int) and sqft > 0 else None, 'distance_miles': comp.get('distance_miles'),
+            'license_tier': license_tier_for('realtyapi_redfin'),
         })
     if rows:
         _get_client().table('comps').upsert(rows, on_conflict='subject_property_id,source,source_ref').execute()

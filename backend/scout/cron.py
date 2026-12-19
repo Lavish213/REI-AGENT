@@ -27,9 +27,7 @@ from backend.alerts.sms import send_sms
 from backend.scout.expired import run_expired_scraper
 from backend.scout.rss_scraper import run_rss_scraper
 from backend.scout.social_scraper import run_social_scraper
-from backend.scout.eviction_scraper import run_eviction_scraper
 from backend.scout.crmls_scraper import run_crmls_scraper
-from backend.scout.tax_scraper import run_tax_scraper
 from backend.alerts.drip import run_daily_drip_triggers
 
 
@@ -172,6 +170,67 @@ def run_scout() -> dict:
     return report
 
 
+TAX_LEAD_MIN_SCORE = int(os.environ.get("TAX_LEAD_MIN_SCORE", 55))
+
+
+def _merge_known_signals(prop: dict, known: dict | None) -> dict:
+    if not known:
+        return prop
+    merged = {key: value for key, value in known.items() if value is not None}
+    merged.update({key: value for key, value in prop.items() if value is not None})
+    return merged
+
+
+def run_tax_scraper() -> dict:
+    from backend.lib import db
+    from backend.scout.tax_scraper import scrape_tax_delinquent
+    report = {'status': 'ok', 'scraped': 0, 'upserted': 0, 'viable': 0, 'leads_confirmed': 0, 'record_errors': 0}
+    scraped = scrape_tax_delinquent()
+    report['scraped'] = len(scraped)
+    if not scraped:
+        report['status'] = 'empty'
+        logger.info('tax_scraper_run_result result={}', report)
+        return report
+    try:
+        known = db.get_properties_by_apns([prop['apn'] for prop in scraped])
+    except Exception as error:
+        known = {}
+        logger.warning('tax_scraper_known_lookup_failed type={}', type(error).__name__)
+    merged = [_merge_known_signals(prop, known.get(prop['apn'])) for prop in scraped]
+    for prop in score_properties(merged, lookup_comps=False):
+        try:
+            property_id = upsert_property(prop)
+            if not property_id or prop.get('id') != property_id:
+                raise RuntimeError('Property persistence unconfirmed')
+            report['upserted'] += 1
+            if not prop.get('deal_viable'):
+                continue
+            report['viable'] += 1
+            if prop['distress_score'] < TAX_LEAD_MIN_SCORE or get_lead_by_property(property_id):
+                continue
+            source_key = 'sjgov_tax_auction' if prop.get('auction_date') else 'sjgov_tax_default'
+            if not may_create_leads(source_key, would_have=f"lead for apn={prop.get('apn')}"):
+                continue
+            lead_id = insert_lead(property_id)
+            if not lead_id:
+                raise RuntimeError('Lead persistence unconfirmed')
+            report['leads_confirmed'] += 1
+        except Exception as error:
+            report['record_errors'] += 1
+            logger.warning('tax_scraper_record_failed type={}', type(error).__name__)
+            continue
+        if os.environ.get('REALESTATEAPI_KEY'):
+            try:
+                from backend.lib.batchdata import enrich_lead_realestateapi
+                enrich_lead_realestateapi(lead_id)
+            except Exception as error:
+                logger.warning('tax_scraper_enrichment_failed type={}', type(error).__name__)
+    if report['record_errors']:
+        report['status'] = 'partial'
+    logger.info('tax_scraper_run_result result={}', report)
+    return report
+
+
 def _safe(fn):
     def wrapped():
         try:
@@ -187,9 +246,8 @@ def start_scheduler() -> None:
     schedule.every().day.at("07:00").do(_safe(run_expired_scraper))
     schedule.every().day.at("06:00").do(_safe(run_rss_scraper))
     schedule.every().day.at("07:00").do(_safe(run_social_scraper))
-    schedule.every().day.at("07:30").do(_safe(run_eviction_scraper))
     schedule.every().day.at("07:00").do(_safe(run_crmls_scraper))
-    schedule.every().day.at("06:30").do(_safe(run_tax_scraper))
+    schedule.every().monday.at("04:23").do(_safe(run_tax_scraper))
     schedule.every().day.at("08:00").do(_safe(run_daily_drip_triggers))
     schedule.every().day.at("06:30").do(_safe(run_trustee_notices))
     _safe(run_scout)()
@@ -204,7 +262,7 @@ if __name__ == "__main__":
 
 def run_scout_cycle() -> None:
     logger.info('scout_cycle starting')
-    for source in (run_scout, run_rss_scraper, run_expired_scraper, run_social_scraper, run_eviction_scraper, run_crmls_scraper, run_tax_scraper):
+    for source in (run_scout, run_rss_scraper, run_expired_scraper, run_social_scraper, run_crmls_scraper):
         try:
             source()
         except Exception as error:

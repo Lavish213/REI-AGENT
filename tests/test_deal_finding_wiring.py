@@ -5,24 +5,25 @@ from backend.lib import db
 
 class TestOrphanedScrapersAreWired:
     def test_tax_scraper_has_a_persisting_entrypoint(self):
-        from backend.scout import tax_scraper
-        assert callable(tax_scraper.run_tax_scraper)
+        from backend.scout import cron
+        assert callable(cron.run_tax_scraper)
 
-    def test_tax_scraper_is_in_the_scout_cycle(self):
+    def test_tax_scraper_runs_weekly_not_every_scout_cycle(self):
         import inspect
         from backend.scout import cron
-        assert "run_tax_scraper" in inspect.getsource(cron.run_scout_cycle)
+        assert "run_tax_scraper" not in inspect.getsource(cron.run_scout_cycle)
 
     def test_tax_scraper_is_in_the_standalone_scheduler(self):
         import inspect
         from backend.scout import cron
         assert "run_tax_scraper" in inspect.getsource(cron.start_scheduler)
 
-    def test_court_and_buyer_discovery_have_scheduled_jobs(self):
+    def test_tax_and_buyer_discovery_have_scheduled_jobs(self):
         import inspect
         from backend.api import main
         source = inspect.getsource(main)
-        assert 'id="court_scrape"' in source
+        assert 'id="tax_scraper"' in source
+        assert 'id="court_scrape"' not in source
         assert 'id="buyer_discovery"' in source
 
     def test_weekly_jobs_are_weekly_not_daily(self):
@@ -31,54 +32,6 @@ class TestOrphanedScrapersAreWired:
         source = inspect.getsource(main)
         assert source.count('day_of_week="mon"') >= 2
 
-
-class TestTaxCandidatePersistence:
-    def _rows(self, monkeypatch, scraped):
-        saved = []
-        monkeypatch.setattr(db, "save_source_candidate",
-                            lambda source, payload: saved.append((source, payload)) or "id-1",
-                            raising=False)
-        from backend.scout import tax_scraper
-        monkeypatch.setattr(tax_scraper, "scrape_tax_delinquent", lambda: scraped)
-        return saved, tax_scraper.run_tax_scraper()
-
-    def test_candidate_gets_an_attributable_source_ref(self, monkeypatch):
-        saved, count = self._rows(monkeypatch, [{"apn": "094220390", "address": "7313 Tristan Cir"}])
-        assert count == 1
-        source, payload = saved[0]
-        assert source == "tax_delinquent"
-        assert payload["source_ref"] == "sjgov:ttc-public-auction:094220390"
-
-    def test_source_ref_is_required_by_the_persistence_layer(self, monkeypatch):
-        saved, _ = self._rows(monkeypatch, [{"apn": "094220390"}])
-        assert saved[0][1].get("source_ref")
-
-    def test_candidate_without_apn_is_skipped_not_guessed(self, monkeypatch):
-        saved, count = self._rows(monkeypatch, [{"address": "no apn here"}])
-        assert count == 0
-        assert saved == []
-
-    def test_one_bad_candidate_does_not_abort_the_run(self, monkeypatch):
-        calls = []
-
-        def flaky(source, payload):
-            calls.append(payload["apn"])
-            if payload["apn"] == "bad":
-                raise RuntimeError("persistence down")
-            return "id"
-
-        monkeypatch.setattr(db, "save_source_candidate", flaky, raising=False)
-        from backend.scout import tax_scraper
-        monkeypatch.setattr(tax_scraper, "scrape_tax_delinquent",
-                            lambda: [{"apn": "good1"}, {"apn": "bad"}, {"apn": "good2"}])
-        assert tax_scraper.run_tax_scraper() == 2
-        assert calls == ["good1", "bad", "good2"]
-
-    def test_payload_is_not_mutated(self, monkeypatch):
-        original = {"apn": "094220390", "address": "x"}
-        saved, _ = self._rows(monkeypatch, [original])
-        assert "source_ref" not in original
-        assert saved[0][1]["source_ref"]
 
 
 class TestOutboundQueuePriority:

@@ -202,6 +202,29 @@ async def rentcast_price_endpoint(body: dict):
         raise HTTPException(409, "RentCast is disabled") from error
 
 
+@router.get("/operations/realtyapi/usage")
+async def realtyapi_usage_endpoint():
+    from backend.comps import realtyapi
+    from backend.lib.db import realtyapi_usage
+    try:
+        usage = await run_in_threadpool(realtyapi_usage)
+    except Exception as error:
+        raise HTTPException(503, "RealtyAPI usage unavailable") from error
+    return {**usage, "enabled": realtyapi.enabled(), "configured_cap": realtyapi.monthly_cap(), "daily_limit": realtyapi.daily_limit()}
+
+
+@router.post("/operations/realtyapi/price")
+async def realtyapi_price_endpoint(body: dict):
+    from backend.comps import realtyapi
+    limit = body.get("limit")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= realtyapi.MAX_BATCH:
+        raise HTTPException(422, "limit must be an integer from 1 to 100")
+    try:
+        return await run_in_threadpool(realtyapi.price_batch, limit)
+    except realtyapi.RealtyapiDisabled as error:
+        raise HTTPException(409, "RealtyAPI is disabled") from error
+
+
 @router.get("/operations/mail-list")
 async def mail_list_endpoint(priced_only: bool = True):
     from backend.lib.db import mail_list

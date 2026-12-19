@@ -102,6 +102,10 @@ def test_scheduler_isolates_failing_scout_jobs_and_continues(monkeypatch):
         def day(self):
             return self
 
+        @property
+        def monday(self):
+            return self
+
         def at(self, _time):
             return self
 
@@ -131,7 +135,7 @@ def test_scheduler_isolates_failing_scout_jobs_and_continues(monkeypatch):
     monkeypatch.setattr(cron, 'schedule', FakeSchedule())
     monkeypatch.setattr(cron, 'run_scout', failing('scout'))
     monkeypatch.setattr(cron, 'run_expired_scraper', failing('expired'))
-    for name in ('run_rss_scraper', 'run_social_scraper', 'run_eviction_scraper',
+    for name in ('run_rss_scraper', 'run_social_scraper',
                  'run_crmls_scraper', 'run_tax_scraper', 'run_daily_drip_triggers', 'run_trustee_notices'):
         monkeypatch.setattr(cron, name, succeeding(name))
     class EndScheduler(Exception):
@@ -145,9 +149,9 @@ def test_scheduler_isolates_failing_scout_jobs_and_continues(monkeypatch):
     with pytest.raises(EndScheduler):
         cron.start_scheduler()
 
-    assert len(callbacks) == 9
+    assert len(callbacks) == 8
     assert calls.count('scout') == 2  # startup plus scheduled invocation
     assert calls.count('expired') == 1
-    for name in ('run_rss_scraper', 'run_social_scraper', 'run_eviction_scraper',
+    for name in ('run_rss_scraper', 'run_social_scraper',
                  'run_crmls_scraper', 'run_tax_scraper', 'run_daily_drip_triggers', 'run_trustee_notices'):
         assert calls.count(name) == 1

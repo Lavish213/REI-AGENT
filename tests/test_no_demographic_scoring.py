@@ -11,7 +11,6 @@ SCORING_MODULES = [
     "backend/scout/crmls_scraper.py",
     "backend/scout/expired.py",
     "backend/scout/tax_scraper.py",
-    "backend/scout/court_scraper.py",
 ]
 
 DEMOGRAPHIC_TERMS = [

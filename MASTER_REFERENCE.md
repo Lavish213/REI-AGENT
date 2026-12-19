@@ -180,8 +180,7 @@ All in `backend/scout/` unless noted.
 |---|---|---|
 | Propwire CSV | `parser.py` | Bulk distressed export — the primary volume source |
 | Tax delinquency | `tax_scraper.py` | Years behind, amount owed |
-| Court records | `court_scraper.py` | Probate, divorce, judgments |
-| Eviction filings | `eviction_scraper.py` | Tired landlord — **see §9.11, legal question open** |
+| Court records | removed 2026-12-17 | The court's case search needs a login with a CAPTCHA, so it cannot be scraped. See §9.11 |
 | Expired listings | `expired.py` | Listed and failed to sell |
 | CRMLS | `crmls_scraper.py` | Licensed MLS feed |
 | Cash buyers | `cash_buyer_scraper.py` | Builds the dispo buyer list, not seller leads |
@@ -532,12 +531,18 @@ those tests pass for the wrong reason and a third fails.
 `EmotionDetectorProcessor` is also listed in `docs/runtime/PIPELINE_ORDER.md` as
 an active pipeline stage.
 
-### 9.11 Eviction scraper — legal question unresolved
+### 9.11 Court scrapers removed
 
-`backend/scout/eviction_scraper.py`. California CCP §1161.2 masks unlawful
-detainer records from public access for 60 days, and permanently where the
-tenant prevails. Whether the scraped source is lawfully available has not been
-confirmed. `[UNVERIFIED]` — this needs a lawyer, not a developer.
+`backend/scout/court_scraper.py`, `backend/scout/eviction_scraper.py` and
+`scripts/seed_court_leads.py` were removed on 2026-12-17. Neither had ever
+produced a record. The eviction scraper only loaded a static page, and the
+probate scraper matched a case to the first parcel whose owner shared a last
+name. San Joaquin case search now lives on a Journal Technologies eCourt portal
+that shows no search to anonymous visitors and puts a CAPTCHA on its login, so
+automated collection is not an option. California CCP §1161.2 also masks
+unlawful detainer records from public access for 60 days, and permanently where
+the tenant prevails. Probate or eviction leads, if wanted, should come from a
+purchased list or a provider's deceased-owner flag.
 
 ### 9.12 The test suite is red and cannot fully collect
 

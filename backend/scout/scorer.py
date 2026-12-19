@@ -20,7 +20,7 @@ SCORER_READ_FIELDS = (
     "auction_date", "price_reduced", "price_drop_count", "days_on_market",
     "years_owned", "ownership_months", "owner_mailing_state", "year_built",
     "lot_sqft", "last_list_price", "source_count", "high_land_ratio",
-    "owner_parcel_count",
+    "owner_parcel_count", "arv_confidence",
 )
 
 SCORER_FIELDS_WITHOUT_A_WRITER = ("tax_year", "ownership_months")
@@ -88,6 +88,17 @@ def _tax_delinquent_years(prop: dict) -> int:
         return 0
 
 
+def _auction_upcoming(prop: dict) -> bool:
+    value = prop.get("auction_date")
+    if not value:
+        return False
+    try:
+        day = datetime.fromisoformat(str(value)[:10]).date()
+    except ValueError:
+        return False
+    return day >= datetime.now(timezone.utc).date()
+
+
 def _motivation_score(prop: dict) -> int:
     return min(sum(c["points"] for c in motivation_components(prop)), 100)
 
@@ -120,6 +131,8 @@ def motivation_components(prop: dict) -> list[dict]:
         keys.append("tax_delinquent_1y")
     elif tax_del:
         keys.append("tax_delinquent_unknown_years")
+    if _auction_upcoming(prop) and not nts:
+        keys.append("tax_auction_scheduled")
     if lien > 5000:
         keys.append("liens_over_5k")
     if code_viol:
@@ -363,15 +376,16 @@ def _deal_score(prop: dict, arv: int | None) -> int:
     return max(0, min(score, 100))
 
 
-def calculate_distress_score(prop: dict) -> int:
+def calculate_distress_score(prop: dict, lookup_comps: bool = True) -> int:
     reason = _check_disqualifiers(prop)
     if reason:
         prop["deal_viable"] = False
         prop["disqualified_reason"] = reason
         prop["motivation_score"] = 0
         prop["deal_score"] = 0
-        prop["estimated_arv"] = 0
-        prop["mao"] = 0
+        prop["estimated_arv"] = None
+        prop["mao"] = None
+        prop["arv_confidence"] = None
         logger.debug("disqualified apn={} reason={}", prop.get("apn"), reason)
         return 0
 
@@ -380,7 +394,15 @@ def calculate_distress_score(prop: dict) -> int:
 
     components = motivation_components(prop)
     motivation = min(sum(c["points"] for c in components), 100)
-    arv = _compute_arv(prop)
+    if lookup_comps:
+        arv = _compute_arv(prop)
+    else:
+        stored = prop.get("estimated_arv")
+        if isinstance(stored, int) and not isinstance(stored, bool) and stored > 0 and prop.get("arv_confidence") not in (None, "needs_comps"):
+            arv = stored
+        else:
+            arv = None
+            prop["arv_confidence"] = "needs_comps"
     deal = _deal_score(prop, arv)
     mao = max(0, int(arv * 0.70) - 2500000) if arv else None
     move_bonus = _move_score(prop)
@@ -424,9 +446,9 @@ def rescore_with_arv(row: dict, arv: int) -> dict:
     return result
 
 
-def score_properties(properties: list[dict]) -> list[dict]:
+def score_properties(properties: list[dict], lookup_comps: bool = True) -> list[dict]:
     for prop in properties:
-        prop["distress_score"] = calculate_distress_score(prop)
+        prop["distress_score"] = calculate_distress_score(prop, lookup_comps)
     scored = sorted(properties, key=lambda p: p["distress_score"], reverse=True)
     logger.info(
         "score_properties total={} top_score={}",

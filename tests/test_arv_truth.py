@@ -188,6 +188,14 @@ def test_arv_bonus_follows_stockton_market_prices(dollars, bonus):
     assert scorer._deal_score(prop, dollars * 100) - scorer._deal_score(prop, None) == bonus
 
 
+def test_disqualified_property_has_no_price_instead_of_zero(monkeypatch):
+    monkeypatch.setattr(homeharvest, 'get_comps', no_comps)
+    prop = house(beds=0)
+    assert scorer.calculate_distress_score(prop) == 0
+    assert prop['deal_viable'] is False
+    assert prop['estimated_arv'] is None and prop['mao'] is None and prop['arv_confidence'] is None
+
+
 def test_update_property_arv_records_basis(monkeypatch):
     from backend.lib import db
     sent = {}

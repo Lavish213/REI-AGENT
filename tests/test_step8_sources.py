@@ -96,22 +96,3 @@ def test_new_signals_score_and_bump_version():
 def test_nots_source_needs_attorney():
     assert sources.status('nots_newspaper') == sources.PENDING_ATTORNEY
 
-
-def test_eviction_candidate_keeps_parties_out_of_address(monkeypatch):
-    from backend.scout import eviction_scraper
-    html = '<table><tr><th>h</th></tr><tr><td>STK-CV-UD-2026-1</td><td>Unlawful Detainer</td><td>12/01/2026</td><td>Smith v. Jones</td></tr></table>'
-
-    class Resp:
-        text = html
-        def raise_for_status(self): pass
-
-    class Client:
-        def __init__(self, *a, **k): pass
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def get(self, url): return Resp()
-
-    monkeypatch.setattr(eviction_scraper.httpx, 'Client', Client)
-    lead = eviction_scraper.scrape_eviction_filings()[0]
-    assert 'address' not in lead and lead['parties'] == 'Smith v. Jones'
-    assert lead['source_ref'] == 'STK-CV-UD-2026-1'

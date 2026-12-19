@@ -38,7 +38,7 @@ def fixtures(n=400):
         }
 
 
-CHANGED_SINCE_BASELINE = {'tax_delinquent_unknown_years', 'vacant_tax_delinquent'}
+CHANGED_SINCE_BASELINE = {'tax_delinquent_unknown_years', 'vacant_tax_delinquent', 'tax_auction_scheduled'}
 
 
 def test_component_totals_match_previous_scorer_except_deliberate_changes():

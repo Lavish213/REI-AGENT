@@ -33,14 +33,6 @@ def _run_daily_drip_triggers() -> None:
         logger.exception("run_daily_drip_triggers failed error={}", str(e))
 
 
-def _run_court_scrape() -> None:
-    try:
-        from backend.scout.court_scraper import run_weekly_scrape
-        logger.info("court_scrape result={}", run_weekly_scrape())
-    except Exception as e:
-        logger.exception("court_scrape failed error={}", str(e))
-
-
 def _run_buyer_discovery() -> None:
     try:
         from backend.scout.cash_buyer_scraper import run_buyer_discovery
@@ -56,6 +48,24 @@ def _run_scout() -> None:
         logger.info("scout_run completed")
     except Exception as e:
         logger.exception("scout_run failed error={}", str(e))
+
+
+def _run_tax_scraper() -> None:
+    try:
+        from backend.scout.cron import run_tax_scraper
+        run_tax_scraper()
+    except Exception as e:
+        logger.error("tax_scraper_run failed error_type={}", type(e).__name__)
+
+
+def _run_realtyapi_pricing() -> None:
+    try:
+        from backend.comps.realtyapi import run_scheduled
+        result = run_scheduled()
+        if result is not None:
+            logger.info("realtyapi_pricing completed priced={} thin={} calls={} stopped={}", result["priced"], result["thin_comps"], result["api_calls"], result["stopped"])
+    except Exception as e:
+        logger.error("realtyapi_pricing failed error_type={}", type(e).__name__)
 
 
 def _run_sophia_loop() -> None:
@@ -234,12 +244,22 @@ async def _application_lifespan(app: FastAPI):
     )
 
     outbound_scheduler.add_job(
-        _run_court_scrape,
+        _run_tax_scraper,
         "cron",
         day_of_week="mon",
-        hour="6",
-        minute="30",
-        id="court_scrape",
+        hour="4",
+        minute="23",
+        id="tax_scraper",
+        replace_existing=True,
+        max_instances=1,
+    )
+
+    outbound_scheduler.add_job(
+        _run_realtyapi_pricing,
+        "cron",
+        hour="5",
+        minute="17",
+        id="realtyapi_pricing",
         replace_existing=True,
         max_instances=1,
     )
