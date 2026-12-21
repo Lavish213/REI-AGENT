@@ -68,16 +68,17 @@
  },
  {
   "id": "F-005",
-  "severity": "medium",
+  "severity": "low",
   "status": "verified",
   "repos": [
    "REI-AGENT"
   ],
   "title": "SECURITY DEFINER budget-ceiling functions executable by anon/authenticated",
   "evidence": [
-   "Supabase security advisor 2026-12-21: realtyapi_calls_hard_ceiling(), rentcast_calls_hard_ceiling() lints 0028/0029"
+   "Supabase security advisor 2026-12-21: realtyapi_calls_hard_ceiling(), rentcast_calls_hard_ceiling() lints 0028/0029",
+   "pg_get_functiondef 2026-12-21: both RETURNS trigger (budget ceilings 250/31d RealtyAPI, 50/31d RentCast) with fixed search_path; PostgreSQL rejects direct invocation of trigger functions, so PostgREST exposure has no practical effect"
   ],
-  "impact": "Callable via /rest/v1/rpc with the anon key; effect depends on function body (to inspect) \u2014 likely trigger function, low data risk but unnecessary exposure",
+  "impact": "Lint hygiene only; no practical exposure",
   "fix": "REVOKE EXECUTE ... FROM anon, authenticated (owner-applied migration)"
  },
  {
@@ -192,5 +193,23 @@
   ],
   "impact": "Cannot prove Sophia-Agent is not deployed/dialing. docs/system-audit/ARCHITECTURE.md warns both voice agents must not run against the same leads; with separate DBs, suppression recorded in one runtime is invisible to the other",
   "fix": "Owner: state whether Sophia-Agent is deployed anywhere (Railway services list). If not, archive the repo; if yes, share the suppression source of truth with REI before any outbound"
+ },
+ {
+  "id": "F-013",
+  "severity": "low",
+  "status": "verified",
+  "repos": [
+   "REI-AGENT",
+   "The-Dashboard"
+  ],
+  "title": "Deployment-relevant env vars still undocumented",
+  "evidence": [
+   "evidence/env-matrix.json (heuristic: os.environ/os.getenv/process.env reads outside tests/docs vs names appearing in .env*example*, AGENTS.md, README.md, CLAUDE.md, compose files)",
+   "REI 16 undocumented incl. BUSINESS_POSTAL_ADDRESS (commercial_footer raises without it), DASHBOARD_USERNAME/PASSWORD, DB_PASSWORD, SUPABASE_DB_PASSWORD, STT_PROVIDER, TTS_PROVIDER, TRUSTEE_NOTICE_URLS",
+   "Dashboard 15 undocumented incl. INSTANTDM_WEBHOOK_SECRET, ADMIN_EMAIL/ADMIN_PASSWORD, SUPABASE_URL/SUPABASE_SERVICE_KEY, OUTBOUND_ENABLED",
+   "Limitation: pydantic-settings fields (Sophia, Dashboard config/settings.py) not captured by this scan"
+  ],
+  "impact": "Improved from 59 (SESSION_LOG 2026-12-01, different method) but a redeploy can still silently miss compliance-required config",
+  "fix": "Add the listed names to .env.example in each repo"
  }
 ]

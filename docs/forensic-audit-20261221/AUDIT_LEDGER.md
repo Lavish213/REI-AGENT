@@ -75,7 +75,7 @@ Projects visible: `rei-agent` (`wklzcpmftcxftslsydtj`, ACTIVE), `Bob` (`ryfgdxfo
 | F-002 | medium | verified | Cross-repo contract CI pins stale commits |
 | F-003 | medium | verified | Default branch is phase6-transcript-runtime |
 | F-004 | medium | verified | Live migration history diverges from repo migrations |
-| F-005 | medium | verified | SECURITY DEFINER budget-ceiling functions executable by anon/authenticated |
+| F-005 | low | verified | SECURITY DEFINER budget-ceiling functions executable by anon/authenticated |
 | F-006 | info | refuted | Security/safety fixes on unmerged branches |
 | F-007 | high | verified | Sophia-Agent dependencies are completely unpinned; current pipecat breaks voice pipeline assembly |
 | F-008 | low | verified | REI unit test performs live network lookups |
@@ -83,6 +83,7 @@ Projects visible: `rei-agent` (`wklzcpmftcxftslsydtj`, ACTIVE), `Bob` (`ryfgdxfo
 | F-010 | low | verified | Inconsistent CALLING_HOURS_START defaults (8 vs 9) |
 | F-011 | high | verified | Both Next.js frontends (Next 16.4.2) now refuse to production-build: published security advisories |
 | F-012 | medium | verified | Sophia-Agent is a second, separately-persisted voice runtime whose database could not be located |
+| F-013 | low | verified | Deployment-relevant env vars still undocumented |
 
 ## Verification of prior claims and test runs (generated from verification.json)
 
@@ -109,8 +110,8 @@ Projects visible: `rei-agent` (`wklzcpmftcxftslsydtj`, ACTIVE), `Bob` (`ryfgdxfo
 - B-001: Master prompt file not provided in session (see scope note).
 - B-002: Bob Supabase project rejects management-API DB auth (PAM failure); cannot verify Bob project schema.
 - B-003: `gh` token invalid (GH_TOKEN rejected); PR/CI-run status must use anonymous api.github.com (60 req/h) or remain unverified.
-- B-004: Session worker restarted once (~1h40m lost); files are now persisted early and often.
+- B-004: Session worker restarted three times; files persisted after each step.
 
 ## Next actions (exact)
 
-See `RESUME.md` → "Next actions" — kept in one place.
+See `state.json.next_actions` (ordered) and `SYNTHESIS.md`.

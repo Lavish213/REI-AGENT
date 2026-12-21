@@ -21,22 +21,22 @@
  },
  "phases": {
   "0_inventory_and_prior_audits": "done",
-  "1_runtime_config_live_db": "partial (rei-agent done; Bob project blocked B-002)",
-  "2_test_execution": "done for Python backends (Bob, Sophia, REI, Dashboard backend); Dashboard frontend + REI node DB contracts pending",
-  "3_cross_repo_contracts": "partial: dashboard contract scripts pass at current heads; Bob unmerged branch vs consumers pending",
-  "4_reverify_prior_findings": "partial: V-004..V-010 done",
+  "1_runtime_config_live_db": "done for rei-agent; Bob project blocked (B-002)",
+  "2_test_execution": "done (all suites, frontends, node contracts)",
+  "3_cross_repo_contracts": "done (current heads + Bob PR#9 branch)",
+  "4_reverify_prior_findings": "done for THREE_REPO_AUDIT and SESSION_LOG items; MASTER-ISSUES SYS-13..20 (Sophia-Agent) not individually re-verified",
   "5_unmerged_branch_review": "done (F-006 refuted; staging branch naming noted)",
-  "6_security_and_compliance": "pending",
-  "7_env_var_and_deploy_config": "pending",
-  "8_synthesis_and_grades": "pending"
+  "6_security_and_compliance": "partial (advisors, webhook signatures present, DNC fail-closed, outbound default off); per-route auth sweep and Dashboard RBAC not re-audited",
+  "7_env_var_and_deploy_config": "done (heuristic)",
+  "8_synthesis_and_grades": "done (see SYNTHESIS.md)"
  },
  "next_actions": [
-  "Dashboard frontend: cd the-dashboard/frontend && npm ci && npm run typecheck && npm run lint && npm test && npm run build && npm audit --omit=dev; record in verification.json",
-  "REI node DB contracts: npm ci --prefix tests && npm run test:database --prefix tests and the node tests/*.cjs listed in .github/workflows/voice-regression.yml (BOB_REPO=/home/user/bob-intelligence-)",
-  "Bob unmerged branch claude/project-visibility-8cah98: run its pytest and tests/bob_database.cjs; confirm REI/dashboard field contract against it (38 whitelisted fields)",
-  "Env-var matrix across 4 repos (read vs documented vs counterpart)",
-  "Sophia-Agent deployment status and dual-runtime risk (Procfile runs web+worker+dialer+discovery; check dialer target tables vs REI)",
-  "Inspect bodies of realtyapi_calls_hard_ceiling/rentcast_calls_hard_ceiling (pg_get_functiondef, read-only) to grade F-005",
-  "Synthesis + grades"
+  "OWNER (no engineering): merge Bob PR #9 (verified safe, V-018), then apply bob-intelligence-/supabase/migrations/20261108_bob_opportunity_overview.sql to rei-agent -> closes F-001",
+  "ENGINEERING PR (not done by audit): upgrade next from 16.4.2 to the patched release in the-dashboard/frontend and rei-agent/dashboard; run full CI -> closes F-011",
+  "ENGINEERING PR: pin Sophia-Agent deps (lockfile; pipecat-ai==1.12.0) -> closes F-007; or OWNER archives Sophia-Agent (F-012)",
+  "ENGINEERING PR: bump CI contract pins in the-dashboard verify.yml (REI 5b6a2f5e->current, Bob 7d265ab->post-merge) and rei-agent voice-regression.yml (Bob) -> closes F-002",
+  "OWNER: say whether Sophia-Agent is deployed and where its database is; fix Bob Supabase project credentials or confirm it is unused (B-002, F-012)",
+  "AUDIT continuation: re-verify MASTER-ISSUES SYS-13..SYS-20 in Sophia-Agent; per-route auth sweep of REI (104 routes) and Dashboard RBAC; commit live-only migrations into repo diff (F-004) by dumping their definitions read-only",
+  "AUDIT continuation: if the master prompt is re-attached, map its phases onto state.json phases and fill gaps"
  ]
 }
