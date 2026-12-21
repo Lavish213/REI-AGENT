@@ -1,0 +1,5 @@
+{"checks": [
+ {"id":"V-001","claim":"bob_opportunity_overview absent in live rei-agent DB (SESSION_LOG 2026-12-01 §8)","method":"pg_proc query via Supabase MCP","result":"CONFIRMED still absent","date":"2026-12-21"},
+ {"id":"V-002","claim":"Bob project DB auth failing (SESSION_LOG §8)","method":"list_migrations on ryfgdxfoxryxhfwzdbgr","result":"CONFIRMED: PAM authentication failed for user postgres","date":"2026-12-21"},
+ {"id":"V-003","claim":"Three PRs (Bob#9, Dashboard#22, REI#29) unmerged (SESSION_LOG §1)","method":"branch ahead/behind","result":"PARTLY SUPERSEDED: REI#29 and Dashboard#22 merged (branches 0 ahead); Bob#9 branch still 16 ahead -> unmerged","date":"2026-12-21"}
+]}
