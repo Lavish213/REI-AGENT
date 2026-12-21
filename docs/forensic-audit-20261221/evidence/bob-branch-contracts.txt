@@ -1,0 +1,17 @@
+### bob_roundtrip vs Bob claude/project-visibility-8cah98 98fc872
+    "actual Bob prices reviewed sales from the bound SQL snapshot",
+    "actual Sophia withholds research figures before live identity confirmation",
+    "actual Sophia receives cents-correct valuation without offer authority"
+  ],
+  "limits": "Actual Python producers/consumers and embedded PostgreSQL; synthetic text/comparable data, no hosted Supabase/provider/audio"
+}
+exit=0
+### Bob branch pytest
+........                                                                 [100%]
+3735 passed, 17 skipped in 5.50s
+### Bob branch SQL (bob_database.cjs)
+tests/bob_database.cjs
+    "ordinary authenticated users cannot read the opportunity overview",
+    "anonymous users cannot read the opportunity overview"
+  ]
+}

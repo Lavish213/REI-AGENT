@@ -81,6 +81,8 @@ Projects visible: `rei-agent` (`wklzcpmftcxftslsydtj`, ACTIVE), `Bob` (`ryfgdxfo
 | F-008 | low | verified | REI unit test performs live network lookups |
 | F-009 | low | verified | Fabricated surname/job title persist in owner prompt and health payload (open since SESSION_LOG 2026-12-01 item 4) |
 | F-010 | low | verified | Inconsistent CALLING_HOURS_START defaults (8 vs 9) |
+| F-011 | high | verified | Both Next.js frontends (Next 16.4.2) now refuse to production-build: published security advisories |
+| F-012 | medium | verified | Sophia-Agent is a second, separately-persisted voice runtime whose database could not be located |
 
 ## Verification of prior claims and test runs (generated from verification.json)
 

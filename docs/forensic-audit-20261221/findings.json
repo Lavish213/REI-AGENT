@@ -13,10 +13,11 @@
    "Bob origin/claude/project-visibility-8cah98 is 16 ahead / 0 behind master; contains supabase/migrations/20261108_bob_opportunity_overview.sql and backend/scoring/opportunity.py",
    "Bob master supabase/migrations has only 20261011,20261013,20261014 files",
    "REI master backend/lib/db.py:1979 calls rpc('bob_opportunity_overview'); backend/api/routes/bob.py:53",
-   "Live rei-agent pg_proc public has no bob_opportunity_overview (query 2026-12-21)"
+   "Live rei-agent pg_proc public has no bob_opportunity_overview (query 2026-12-21)",
+   "Bob PR #9 open (branch 98fc872). Verified merge-safe for consumers 2026-12-21: Bob branch pytest 3735 passed/17 skipped; REI tests/bob_roundtrip.cjs against branch PASS; Bob tests/bob_database.cjs PASS incl. anon/authenticated denied on opportunity overview (evidence/bob-branch-contracts.txt)"
   ],
   "impact": "Bob insights panel in dashboard serves 503/error state in production; Bob master's brief generator does not emit evidence.opportunity grades consumed downstream",
-  "fix": "Owner: merge Bob PR #9 (branch claude/project-visibility-8cah98) and apply the idempotent migration to rei-agent; then update CI pins (F-002)"
+  "fix": "Owner: merge Bob PR #9 (verified contract-safe), then apply 20261108_bob_opportunity_overview.sql to rei-agent (idempotent), then bump CI pins (F-002)"
  },
  {
   "id": "F-002",
@@ -154,5 +155,42 @@
   ],
   "impact": "Different quiet-hour boundaries for email path vs compliance engine when env unset",
   "fix": "Single constant module"
+ },
+ {
+  "id": "F-011",
+  "severity": "high",
+  "status": "verified",
+  "repos": [
+   "The-Dashboard",
+   "REI-AGENT"
+  ],
+  "title": "Both Next.js frontends (Next 16.4.2) now refuse to production-build: published security advisories",
+  "evidence": [
+   "the-dashboard/frontend/package.json next 16.4.2; npm run build -> 'SecurityFatalError: Your version of Next.js is affected by a known security vulnerability', exit 1 on first run and on retry (evidence/dash-frontend.txt, dash-frontend-build-retry.txt)",
+   "rei-agent/dashboard/package.json next 16.4.2; same failure (evidence/rei-dashboard-build.txt)",
+   "npm audit --omit=dev: next moderate with 7 advisories GHSA-mfr8-8qww-v76h, GHSA-vc7v-qv4w-wrv8, GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-pc58-hwjq-p385, GHSA-rhh4-g77r-r9qj, GHSA-vvgp-ww4w-46vf; semver GHSA-rfgr-cjwv-66j6",
+   "Last CI green: Dashboard verify fda4b44 2026-12-18, REI voice-regression 7fd2444 2026-12-19 -> advisories/gate newer than last runs",
+   "Dashboard frontend typecheck, lint and unit tests pass (exit 0)"
+  ],
+  "impact": "Next CI run on either repo goes red at the build step and any redeploy (Vercel/Railway) of either frontend fails until Next is upgraded. Self-hosted Dashboard (Caddy/compose) is in scope of GHSA-pc58-hwjq-p385 (self-hosted response injection) - applicability to the code paths used not yet verified",
+  "fix": "Upgrade next to the patched 16.x release in both package.json/lockfiles via a normal PR with full CI; the build output also carries an agent-directed 'next upgrade --agent=security' nudge, which this audit deliberately did not run"
+ },
+ {
+  "id": "F-012",
+  "severity": "medium",
+  "status": "verified",
+  "repos": [
+   "Sophia-Agent",
+   "REI-AGENT"
+  ],
+  "title": "Sophia-Agent is a second, separately-persisted voice runtime whose database could not be located",
+  "evidence": [
+   "Sophia-Agent Procfile runs web, worker (bob.main), dialer (dialer.main), discovery; own migrations 0001-0011 (seller_memory, reddit_matches, buyers, deal_blasts, lead_intel_packets, worker_runs, email_messages)",
+   "None of those tables exist in live rei-agent public schema (query 2026-12-21)",
+   "Bob Supabase project unreadable (PAM auth failure) - Sophia's DB may be there or nowhere",
+   "No CI run since 2026-10-13; deps unpinned (F-007)"
+  ],
+  "impact": "Cannot prove Sophia-Agent is not deployed/dialing. docs/system-audit/ARCHITECTURE.md warns both voice agents must not run against the same leads; with separate DBs, suppression recorded in one runtime is invisible to the other",
+  "fix": "Owner: state whether Sophia-Agent is deployed anywhere (Railway services list). If not, archive the repo; if yes, share the suppression source of truth with REI before any outbound"
  }
 ]

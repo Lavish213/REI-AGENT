@@ -104,6 +104,34 @@
    "method": "Dashboard verify_voice_outbox_boundary.py + verify_project_connections.py with REI_REPO=worktree of REI master, BOB_REPO=Bob master",
    "result": "PASS at current heads (not just stale pins)",
    "date": "2026-12-21"
+  },
+  {
+   "id": "V-016",
+   "claim": "REI node DB contracts (voice-regression.yml step)",
+   "method": "node tests/*.cjs with REI venv on PATH, Bob master",
+   "result": "PASS all: voice_scheduling_db, forensic_lockdown_db, source_price_review_db, email_resumption_db, provider_delivery_db, rentcast_budget_db, call_lifecycle_db, synthetic_harness_db, synthetic_harness_kinds_db, transcript_chunk_dedupe_db, message_inventory_roundtrip, bob_roundtrip, bob_evidence (11). First run failures were environmental (system python lacked httpx/loguru; dashboard node_modules absent)",
+   "date": "2026-12-21"
+  },
+  {
+   "id": "V-017",
+   "claim": "Dashboard frontend typecheck/lint/test/build/audit",
+   "method": "npm ci + scripts",
+   "result": "typecheck/lint/test PASS; build FAIL (F-011); audit 2 moderate",
+   "date": "2026-12-21"
+  },
+  {
+   "id": "V-018",
+   "claim": "Bob PR #9 branch healthy and consumer-compatible",
+   "method": "worktree 98fc872: pytest; REI bob_roundtrip.cjs BOB_REPO=branch; bob_database.cjs",
+   "result": "PASS (3735 passed); roundtrip PASS; SQL PASS",
+   "date": "2026-12-21"
+  },
+  {
+   "id": "V-019",
+   "claim": "Last CI status",
+   "method": "anonymous api.github.com actions/runs",
+   "result": "REI voice-regression success 7fd2444 2026-12-19 (one failure f08afe0 2026-12-18 fixed next commit); Dashboard verify success fda4b44 2026-12-18; Bob master success be5b233 2026-10-23, PR#9 success 98fc872 2026-12-01; Sophia success 6d95844 2026-10-13",
+   "date": "2026-12-21"
   }
  ]
 }

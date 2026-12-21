@@ -1,0 +1,17 @@
+### message_inventory_roundtrip
+PASS: fixture HTTP provider acceptance -> durable SQLite inventory -> actual PostgreSQL projection -> authenticated source read; absent callback stays pending, callback changes to delivered, duplicate send prevented. No live provider contacted.
+exit=0
+### bob_roundtrip vs Bob master be5b233
+    "actual county and California context crosses the bound producer-consumer bridge",
+    "actual PostgreSQL feedback RPC merges Sophia facts",
+    "Bob replans from actual persisted Sophia feedback",
+    "uncertain speech produces no verified bridge evidence",
+    "ownership retraction travels all the way back to Bob",
+    "suppression never becomes dial authority",
+    "actual Bob prices reviewed sales from the bound SQL snapshot",
+    "actual Sophia withholds research figures before live identity confirmation",
+    "actual Sophia receives cents-correct valuation without offer authority"
+  ],
+  "limits": "Actual Python producers/consumers and embedded PostgreSQL; synthetic text/comparable data, no hosted Supabase/provider/audio"
+}
+exit=0

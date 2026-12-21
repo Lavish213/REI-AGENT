@@ -1,0 +1,46 @@
+
+added 1 package in 645ms
+
+> test:database
+> node voice_scheduling_db.cjs
+
+PASS: reservation idempotency, collision rejection, availability enforcement, generation-owned callback claims, provider event deduplication/stale rejection, rebooking reminder reset, due/type filtering, and anonymous denial
+exit=0
+### forensic_lockdown_db
+Workflow recovery migration: inbound sender binding, reply replay, email pause, callback replay and stale version refusal passed
+Lockdown migration: repeat apply, 100 replays, tenant isolation and function permissions passed
+### source_price_review_db
+PASS: 100 concurrent request replays and fresh review after expiry without reviving old authority
+PASS: operational receipts, 100 draft replays, exact cancellation, stale/tenant rejection, money validation, and no contact grant
+PASS: price-review atomic decision, 100 replays, expiry, version/property/tenant binding, range validation, opt-out rejection and anonymous denial
+### email_resumption_db
+PASS: reviewed email resume, 100 replays, new-reply fencing, unchanged sequence progress, STOP/DNC/opt-out/completed/identity guards and anonymous denial
+### provider_delivery_db
+PASS: provider receipt migration, 1000 replays, monotonic evidence, conflicting terminal receipts, separated opens/clicks, permanent suppression, tenant fencing, function permissions
+### rentcast_budget_db
+rentcast budget database checks passed
+### call_lifecycle_db
+call lifecycle database checks passed
+### synthetic_harness_db
+synthetic harness database checks passed
+### synthetic_harness_kinds_db
+synthetic harness kind checks passed
+### transcript_chunk_dedupe_db
+transcript chunk dedupe checks passed
+### message_inventory_roundtrip
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+### bob_roundtrip (Bob master)
+  code: 'ERR_ASSERTION',
+  actual: 1,
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+### bob_evidence
+  requireStack: [ '/home/user/rei-agent/tests/bob_evidence.cjs' ]
+}
+
+Node.js v22.23.5
