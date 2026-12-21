@@ -1,0 +1,2 @@
+Voice outbox boundary passed: real HTTP, PostgreSQL, two producer restarts, pre-write outage and post-commit acknowledgement loss
+exit=0

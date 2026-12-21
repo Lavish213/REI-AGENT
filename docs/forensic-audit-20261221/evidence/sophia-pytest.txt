@@ -1,0 +1,147 @@
+/opt/venv-sophia/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [ 16%]
+........................................................................ [ 32%]
+........................................................................ [ 48%]
+........................................................................ [ 64%]
+........................................................................ [ 80%]
+...................................FFF.................................. [ 96%]
+..................                                                       [100%]
+=================================== FAILURES ===================================
+_____________________ test_smart_turn_is_used_when_enabled _____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7efdc235b0b0>
+
+    def test_smart_turn_is_used_when_enabled(monkeypatch):
+        from backend.lib.config import get_settings
+        from backend.voice.agent import build_user_turn_strategies
+    
+        monkeypatch.setenv("SMART_TURN_ENABLED", "true")
+        get_settings.cache_clear()
+        try:
+>           strategies = build_user_turn_strategies()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_voice_pipeline_assembly.py:158: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+backend/voice/agent.py:83: in build_user_turn_strategies
+    return UserTurnStrategies(
+<string>:5: in __init__
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = UserTurnStrategies(start=None, stop=<pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy.SpeechTimeoutUserTurnStopStrategy object at 0x7efdc235bc80>)
+
+    def __post_init__(self):
+        self._start_extension = list(self.start or [])
+>       self._stop_extension = list(self.stop or [])
+                               ^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: 'SpeechTimeoutUserTurnStopStrategy' object is not iterable
+
+/opt/venv-sophia/lib/python3.12/site-packages/pipecat/turns/user_turn_strategies.py:136: TypeError
+----------------------------- Captured stderr call -----------------------------
+2026-12-21 21:16:29.426 | DEBUG    | pipecat.audio.turn.smart_turn.local_smart_turn_v3:__init__:69 - Loading Local Smart Turn v3.x model from /opt/venv-sophia/lib/python3.12/site-packages/pipecat/audio/turn/smart_turn/data/smart-turn-v3.2-cpu.onnx...
+2026-12-21 21:16:29.458 | DEBUG    | pipecat.audio.turn.smart_turn.local_smart_turn_v3:__init__:79 - Loaded Local Smart Turn v3.x
+2026-12-21 21:16:29.458 | INFO     | backend.voice.agent:build_user_turn_strategies:78 - smart_turn_enabled
+2026-12-21 21:16:29.458 | WARNING  | backend.voice.agent:build_user_turn_strategies:81 - smart_turn_unavailable_falling_back error='TurnAnalyzerUserTurnStopStrategy' object is not iterable
+_________ test_falls_back_to_timeout_strategy_when_smart_turn_disabled _________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7efdc2360a70>
+
+    def test_falls_back_to_timeout_strategy_when_smart_turn_disabled(monkeypatch):
+        from backend.lib.config import get_settings
+        from backend.voice.agent import build_user_turn_strategies
+    
+        monkeypatch.setenv("SMART_TURN_ENABLED", "false")
+        get_settings.cache_clear()
+        try:
+>           strategies = build_user_turn_strategies()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_voice_pipeline_assembly.py:171: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+backend/voice/agent.py:83: in build_user_turn_strategies
+    return UserTurnStrategies(
+<string>:5: in __init__
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = UserTurnStrategies(start=None, stop=<pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy.SpeechTimeoutUserTurnStopStrategy object at 0x7efdc2361040>)
+
+    def __post_init__(self):
+        self._start_extension = list(self.start or [])
+>       self._stop_extension = list(self.stop or [])
+                               ^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: 'SpeechTimeoutUserTurnStopStrategy' object is not iterable
+
+/opt/venv-sophia/lib/python3.12/site-packages/pipecat/turns/user_turn_strategies.py:136: TypeError
+_______________ test_smart_turn_failure_does_not_break_the_call ________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7efdc2263890>
+
+    def test_smart_turn_failure_does_not_break_the_call(monkeypatch):
+        import backend.voice.agent as agent_module
+        from backend.lib.config import get_settings
+    
+        monkeypatch.setenv("SMART_TURN_ENABLED", "true")
+        get_settings.cache_clear()
+    
+        real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
+    
+        def _boom(name, *args, **kwargs):
+            if "smart_turn" in name:
+                raise RuntimeError("model file missing")
+            return real_import(name, *args, **kwargs)
+    
+        monkeypatch.setattr("builtins.__import__", _boom)
+        try:
+>           strategies = agent_module.build_user_turn_strategies()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_voice_pipeline_assembly.py:193: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+backend/voice/agent.py:83: in build_user_turn_strategies
+    return UserTurnStrategies(
+<string>:5: in __init__
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = UserTurnStrategies(start=None, stop=<pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy.SpeechTimeoutUserTurnStopStrategy object at 0x7efdc23610d0>)
+
+    def __post_init__(self):
+        self._start_extension = list(self.start or [])
+>       self._stop_extension = list(self.stop or [])
+                               ^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: 'SpeechTimeoutUserTurnStopStrategy' object is not iterable
+
+/opt/venv-sophia/lib/python3.12/site-packages/pipecat/turns/user_turn_strategies.py:136: TypeError
+----------------------------- Captured stderr call -----------------------------
+2026-12-21 21:16:29.571 | WARNING  | backend.voice.agent:build_user_turn_strategies:81 - smart_turn_unavailable_falling_back error=model file missing
+=============================== warnings summary ===============================
+tests/test_voice_pipeline_assembly.py::test_tool_schemas_are_accepted_by_a_real_llm_context
+  /home/user/sophia-agent/backend/voice/tools.py:125: DeprecationWarning: `pipecat.adapters.schemas.function_schema` is deprecated since 1.14.0 and will be removed in 2.0.0. Use `pipecat.adapters.llm.schemas.function_schema` instead.
+    from pipecat.adapters.schemas.function_schema import FunctionSchema
+
+tests/test_voice_pipeline_assembly.py::test_tool_schemas_are_accepted_by_a_real_llm_context
+  /home/user/sophia-agent/backend/voice/tools.py:126: DeprecationWarning: `pipecat.adapters.schemas.tools_schema` is deprecated since 1.14.0 and will be removed in 2.0.0. Use `pipecat.adapters.llm.schemas.tools_schema` instead.
+    from pipecat.adapters.schemas.tools_schema import ToolsSchema
+
+tests/test_voice_pipeline_assembly.py::test_full_pipeline_assembles
+tests/test_voice_pipeline_assembly.py::test_vad_is_tuned_for_phone_pauses_not_default
+  /opt/venv-sophia/lib/python3.12/site-packages/pipecat/audio/vad/silero.py:182: DeprecationWarning: path is deprecated. Use files() instead. Refer to https://importlib-resources.readthedocs.io/en/latest/using.html#migrating-from-legacy for migration advice.
+    with impresources.path(package_path, model_name) as f:
+
+tests/test_voice_pipeline_assembly.py::test_full_pipeline_assembles
+tests/test_voice_pipeline_assembly.py::test_smart_turn_is_used_when_enabled
+  /opt/venv-sophia/lib/python3.12/site-packages/pipecat/audio/turn/smart_turn/local_smart_turn_v3.py:62: DeprecationWarning: path is deprecated. Use files() instead. Refer to https://importlib-resources.readthedocs.io/en/latest/using.html#migrating-from-legacy for migration advice.
+    with impresources.path(package_path, model_name) as f:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_voice_pipeline_assembly.py::test_smart_turn_is_used_when_enabled
+FAILED tests/test_voice_pipeline_assembly.py::test_falls_back_to_timeout_strategy_when_smart_turn_disabled
+FAILED tests/test_voice_pipeline_assembly.py::test_smart_turn_failure_does_not_break_the_call
+3 failed, 447 passed, 6 warnings in 10.17s
+exit=1

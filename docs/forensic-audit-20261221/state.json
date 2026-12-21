@@ -1,29 +1,42 @@
 {
-  "audit_id": "rei-four-repo-forensic-20261221",
-  "updated": "2026-12-21",
-  "repos": {
-    "Sophia-Agent": {"default": "main", "head": "6d95844792038d12f8daad368a0b7136bc72a459"},
-    "REI-AGENT": {"default": "master", "head": "7fd244430ac1419f26232c0b77508324450889b0"},
-    "Bob-Intelligence-": {"default": "master", "head": "be5b23302b8907d29e563a0d57146e7e77b10403"},
-    "The-Dashboard": {"default": "phase6-transcript-runtime", "head": "fda4b44dc653a1a0ac31d358d85dba0d6f5d676b"}
+ "audit_id": "rei-four-repo-forensic-20261221",
+ "updated": "2026-12-21",
+ "repos": {
+  "Sophia-Agent": {
+   "default": "main",
+   "head": "6d95844792038d12f8daad368a0b7136bc72a459"
   },
-  "phases": {
-    "0_inventory_and_prior_audits": "done",
-    "1_runtime_config_live_db": "partial (rei-agent done; Bob project blocked B-002)",
-    "2_test_execution": "pending",
-    "3_cross_repo_contracts": "partial (F-001, F-002)",
-    "4_reverify_prior_findings": "pending",
-    "5_unmerged_branch_review": "pending",
-    "6_security_and_compliance": "pending",
-    "7_env_var_and_deploy_config": "pending",
-    "8_synthesis_and_grades": "pending"
+  "REI-AGENT": {
+   "default": "master",
+   "head": "7fd244430ac1419f26232c0b77508324450889b0"
   },
-  "next_actions": [
-    "Run test suites: Bob (/opt/venv-bob pytest -q), Sophia (/opt/venv-sophia pytest -q), REI (/opt/venv-rei pytest -q), Dashboard backend (needs local postgres+redis; see tests/conftest.py for DSN env), Dashboard frontend (npm ci && typecheck/lint/test/build). Record counts in verification.json",
-    "Re-verify prior findings at current HEADs: 82 (ready_for_call/expires_at/blocked_reasons unread in REI call_brief_loader), 83 (missing_box enum divergence), 84, 9.16 priority_callback, 9.23 unbounded queries, /api/bob/insights allowlist, 'Feel free to text me anytime' in drip.py, 'Sophia Reyes' in agent.py/health.py, AGENT_NAME stale env",
-    "Diff unmerged branches listed in AUDIT_LEDGER F-006 against default and classify each commit",
-    "Cross-repo env var matrix: every env var read in each repo vs documented (.env.example / AGENTS.md) and vs counterpart repo (SOURCE_COMMAND_SECRET, KARPATHYS_WEBHOOK_SECRET, REI_COMMAND_URL, TENANT_ID)",
-    "Sophia-Agent vs REI: confirm whether Sophia-Agent is deployed (railway.json/Procfile) and whether both voice agents could target the same leads (ARCHITECTURE.md warning)",
-    "Synthesize grades with evidence; update ledger, findings.json, verification.json; commit and push branch"
-  ]
+  "Bob-Intelligence-": {
+   "default": "master",
+   "head": "be5b23302b8907d29e563a0d57146e7e77b10403"
+  },
+  "The-Dashboard": {
+   "default": "phase6-transcript-runtime",
+   "head": "fda4b44dc653a1a0ac31d358d85dba0d6f5d676b"
+  }
+ },
+ "phases": {
+  "0_inventory_and_prior_audits": "done",
+  "1_runtime_config_live_db": "partial (rei-agent done; Bob project blocked B-002)",
+  "2_test_execution": "done for Python backends (Bob, Sophia, REI, Dashboard backend); Dashboard frontend + REI node DB contracts pending",
+  "3_cross_repo_contracts": "partial: dashboard contract scripts pass at current heads; Bob unmerged branch vs consumers pending",
+  "4_reverify_prior_findings": "partial: V-004..V-010 done",
+  "5_unmerged_branch_review": "done (F-006 refuted; staging branch naming noted)",
+  "6_security_and_compliance": "pending",
+  "7_env_var_and_deploy_config": "pending",
+  "8_synthesis_and_grades": "pending"
+ },
+ "next_actions": [
+  "Dashboard frontend: cd the-dashboard/frontend && npm ci && npm run typecheck && npm run lint && npm test && npm run build && npm audit --omit=dev; record in verification.json",
+  "REI node DB contracts: npm ci --prefix tests && npm run test:database --prefix tests and the node tests/*.cjs listed in .github/workflows/voice-regression.yml (BOB_REPO=/home/user/bob-intelligence-)",
+  "Bob unmerged branch claude/project-visibility-8cah98: run its pytest and tests/bob_database.cjs; confirm REI/dashboard field contract against it (38 whitelisted fields)",
+  "Env-var matrix across 4 repos (read vs documented vs counterpart)",
+  "Sophia-Agent deployment status and dual-runtime risk (Procfile runs web+worker+dialer+discovery; check dialer target tables vs REI)",
+  "Inspect bodies of realtyapi_calls_hard_ceiling/rentcast_calls_hard_ceiling (pg_get_functiondef, read-only) to grade F-005",
+  "Synthesis + grades"
+ ]
 }

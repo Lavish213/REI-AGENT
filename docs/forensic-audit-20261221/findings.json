@@ -1,39 +1,158 @@
 [
-  {"id": "F-001", "severity": "high", "status": "verified", "repos": ["Bob-Intelligence-", "REI-AGENT", "The-Dashboard"],
-   "title": "Bob opportunity-overview producer unmerged while consumers are merged and RPC is absent live",
-   "evidence": ["Bob origin/claude/project-visibility-8cah98 is 16 ahead / 0 behind master; contains supabase/migrations/20261108_bob_opportunity_overview.sql and backend/scoring/opportunity.py",
-                "Bob master supabase/migrations has only 20261011,20261013,20261014 files",
-                "REI master backend/lib/db.py:1979 calls rpc('bob_opportunity_overview'); backend/api/routes/bob.py:53",
-                "Live rei-agent pg_proc public has no bob_opportunity_overview (query 2026-12-21)"],
-   "impact": "Bob insights panel in dashboard serves 503/error state in production; Bob master's brief generator does not emit evidence.opportunity grades consumed downstream",
-   "fix": "Owner: merge Bob PR #9 (branch claude/project-visibility-8cah98) and apply the idempotent migration to rei-agent; then update CI pins (F-002)"},
-  {"id": "F-002", "severity": "high", "status": "verified", "repos": ["The-Dashboard", "REI-AGENT"],
-   "title": "Cross-repo contract CI pins stale commits",
-   "evidence": ["the-dashboard/.github/workflows/verify.yml:53-64 pins REI 5b6a2f5e (2026-10-22, 144 commits behind REI master) and Bob 7d265ab (2026-10-16)",
-                "rei-agent/.github/workflows/voice-regression.yml pins Bob 7d265ab"],
-   "impact": "Green cross-repo contract checks do not cover the code on default branches; contract drift introduced since Oct 22 is undetected",
-   "fix": "Bump pins to current default HEADs after F-001 merge; add a scheduled job that fails when pin lags default by >N commits"},
-  {"id": "F-003", "severity": "medium", "status": "verified", "repos": ["The-Dashboard"],
-   "title": "Default branch is phase6-transcript-runtime",
-   "evidence": ["git ls-remote --symref origin HEAD -> refs/heads/phase6-transcript-runtime"],
-   "impact": "Agents/tools assuming main/master branch from wrong base; earlier audits measured stale trees (THREE_REPO_AUDIT §0 documents the same failure mode)",
-   "fix": "Rename default to main or document prominently in AGENTS.md/CLAUDE.md"},
-  {"id": "F-004", "severity": "medium", "status": "verified", "repos": ["REI-AGENT"],
-   "title": "Live migration history diverges from repo migrations",
-   "evidence": ["Repo has 39 migration files; live supabase_migrations lists 30 entries with different names/versions",
-                "Unrecorded but objects present: 20261014_bob_valuation_inputs, 20261215_property_coordinates, 20261217_arv_basis, 20261218_property_sources, 20261219_score_reasons, 20261220_assessor_signals",
-                "Live-only entries: enable_rls_exposed_tables, revoke_public_roles_on_public_tables, 20261115_archive_duplicate_june_call_rows, master_property_columns_catchup — not in repo"],
-   "impact": "Fresh environment cannot be reproduced from repo with confidence; live-only RLS/revoke migrations would be lost on rebuild",
-   "fix": "Export live-only migrations into repo; reconcile history with supabase migration repair"},
-  {"id": "F-005", "severity": "medium", "status": "verified", "repos": ["REI-AGENT"],
-   "title": "SECURITY DEFINER budget-ceiling functions executable by anon/authenticated",
-   "evidence": ["Supabase security advisor 2026-12-21: realtyapi_calls_hard_ceiling(), rentcast_calls_hard_ceiling() lints 0028/0029"],
-   "impact": "Callable via /rest/v1/rpc with the anon key; effect depends on function body (to inspect) — likely trigger function, low data risk but unnecessary exposure",
-   "fix": "REVOKE EXECUTE ... FROM anon, authenticated (owner-applied migration)"},
-  {"id": "F-006", "severity": "medium", "status": "open-verify", "repos": ["REI-AGENT", "The-Dashboard"],
-   "title": "Security/safety fixes on unmerged branches",
-   "evidence": ["REI fix/signalwire-sha256-webhooks +26; fix/sophia-live-output-safeguards +3; repair/scout-scheduler-isolation-20261024 +3",
-                "Dashboard repair/login-rate-limit-20261024 +8; security/zod4-lockfile-upgrade-20261025 +6; audit/remaining-gaps-20261014 +4"],
-   "impact": "TBD after diff review",
-   "fix": "TBD"}
+ {
+  "id": "F-001",
+  "severity": "high",
+  "status": "verified",
+  "repos": [
+   "Bob-Intelligence-",
+   "REI-AGENT",
+   "The-Dashboard"
+  ],
+  "title": "Bob opportunity-overview producer unmerged while consumers are merged and RPC is absent live",
+  "evidence": [
+   "Bob origin/claude/project-visibility-8cah98 is 16 ahead / 0 behind master; contains supabase/migrations/20261108_bob_opportunity_overview.sql and backend/scoring/opportunity.py",
+   "Bob master supabase/migrations has only 20261011,20261013,20261014 files",
+   "REI master backend/lib/db.py:1979 calls rpc('bob_opportunity_overview'); backend/api/routes/bob.py:53",
+   "Live rei-agent pg_proc public has no bob_opportunity_overview (query 2026-12-21)"
+  ],
+  "impact": "Bob insights panel in dashboard serves 503/error state in production; Bob master's brief generator does not emit evidence.opportunity grades consumed downstream",
+  "fix": "Owner: merge Bob PR #9 (branch claude/project-visibility-8cah98) and apply the idempotent migration to rei-agent; then update CI pins (F-002)"
+ },
+ {
+  "id": "F-002",
+  "severity": "medium",
+  "status": "verified",
+  "repos": [
+   "The-Dashboard",
+   "REI-AGENT"
+  ],
+  "title": "Cross-repo contract CI pins stale commits",
+  "evidence": [
+   "the-dashboard/.github/workflows/verify.yml:53-64 pins REI 5b6a2f5e (2026-10-22, 144 commits behind REI master) and Bob 7d265ab (2026-10-16)",
+   "rei-agent/.github/workflows/voice-regression.yml pins Bob 7d265ab",
+   "2026-12-21: Dashboard scripts verify_voice_outbox_boundary.py and verify_project_connections.py PASS when run against current REI master 7fd2444 and Bob master be5b233 (evidence/contract-*-currentheads.txt) -> no present break, coverage gap only"
+  ],
+  "impact": "Green CI does not exercise current producer code; today the current heads happen to be compatible (verified locally), future drift would go undetected",
+  "fix": "Bump pins to current default HEADs after F-001 merge; add a scheduled job that fails when pin lags default by >N commits"
+ },
+ {
+  "id": "F-003",
+  "severity": "medium",
+  "status": "verified",
+  "repos": [
+   "The-Dashboard"
+  ],
+  "title": "Default branch is phase6-transcript-runtime",
+  "evidence": [
+   "git ls-remote --symref origin HEAD -> refs/heads/phase6-transcript-runtime"
+  ],
+  "impact": "Agents/tools assuming main/master branch from wrong base; earlier audits measured stale trees (THREE_REPO_AUDIT \u00a70 documents the same failure mode)",
+  "fix": "Rename default to main or document prominently in AGENTS.md/CLAUDE.md"
+ },
+ {
+  "id": "F-004",
+  "severity": "medium",
+  "status": "verified",
+  "repos": [
+   "REI-AGENT"
+  ],
+  "title": "Live migration history diverges from repo migrations",
+  "evidence": [
+   "Repo has 39 migration files; live supabase_migrations lists 30 entries with different names/versions",
+   "Unrecorded but objects present: 20261014_bob_valuation_inputs, 20261215_property_coordinates, 20261217_arv_basis, 20261218_property_sources, 20261219_score_reasons, 20261220_assessor_signals",
+   "Live-only entries: enable_rls_exposed_tables, revoke_public_roles_on_public_tables, 20261115_archive_duplicate_june_call_rows, master_property_columns_catchup \u2014 not in repo"
+  ],
+  "impact": "Fresh environment cannot be reproduced from repo with confidence; live-only RLS/revoke migrations would be lost on rebuild",
+  "fix": "Export live-only migrations into repo; reconcile history with supabase migration repair"
+ },
+ {
+  "id": "F-005",
+  "severity": "medium",
+  "status": "verified",
+  "repos": [
+   "REI-AGENT"
+  ],
+  "title": "SECURITY DEFINER budget-ceiling functions executable by anon/authenticated",
+  "evidence": [
+   "Supabase security advisor 2026-12-21: realtyapi_calls_hard_ceiling(), rentcast_calls_hard_ceiling() lints 0028/0029"
+  ],
+  "impact": "Callable via /rest/v1/rpc with the anon key; effect depends on function body (to inspect) \u2014 likely trigger function, low data risk but unnecessary exposure",
+  "fix": "REVOKE EXECUTE ... FROM anon, authenticated (owner-applied migration)"
+ },
+ {
+  "id": "F-006",
+  "severity": "info",
+  "status": "refuted",
+  "repos": [
+   "REI-AGENT",
+   "The-Dashboard"
+  ],
+  "title": "Security/safety fixes on unmerged branches",
+  "evidence": [
+   "REI fix/signalwire-sha256-webhooks +26; fix/sophia-live-output-safeguards +3; repair/scout-scheduler-isolation-20261024 +3",
+   "Dashboard repair/login-rate-limit-20261024 +8; security/zod4-lockfile-upgrade-20261025 +6; audit/remaining-gaps-20261014 +4"
+  ],
+  "impact": "None: every unmerged REI/Dashboard branch is content-superseded on the default branch (3-dot diffs empty or identical code present). Dashboard login budget (security/rate_limits.py enforce_login_budget) and zod ^4.6.7 are on default. Only Dashboard audit/remaining-gaps-20261014 (docs, 2639 lines) is genuinely unmerged.",
+  "fix": "Delete or archive superseded branches. Rename REI fix/signalwire-sha256-webhooks: its commits are \"Deploy ... to staging\" merges, i.e. it is a staging-deploy branch whose tree lacks ~17k lines present on master; confirm which branch Railway staging deploys from."
+ },
+ {
+  "id": "F-007",
+  "severity": "high",
+  "status": "verified",
+  "repos": [
+   "Sophia-Agent"
+  ],
+  "title": "Sophia-Agent dependencies are completely unpinned; current pipecat breaks voice pipeline assembly",
+  "evidence": [
+   "sophia-agent/requirements.txt has no version pins (pipecat-ai[...], fastapi, supabase, anthropic, ...); railway.json uses NIXPACKS so each build resolves latest",
+   "Fresh install 2026-12-21 resolved pipecat-ai 1.19.0: 3 failed / 447 passed; failures TypeError 'SpeechTimeoutUserTurnStopStrategy' object is not iterable in backend/voice/agent.py build_user_turn_strategies (both smart-turn and fallback path)",
+   "Same tree with pipecat-ai==1.12.0 (REI's pin): 450 passed, 0 failed (evidence/sophia-pytest-pipecat1.12.txt)"
+  ],
+  "impact": "Any rebuild/redeploy of Sophia-Agent today produces a runtime whose call pipeline cannot be constructed (the fallback path is outside the try/except, so the TypeError propagates) \u2014 every call fails at setup",
+  "fix": "Pin all Sophia-Agent deps (lockfile, e.g. uv pip compile with hashes as REI does); pin pipecat-ai==1.12.0 or adapt UserTurnStrategies(stop=[...]) for >=1.19"
+ },
+ {
+  "id": "F-008",
+  "severity": "low",
+  "status": "verified",
+  "repos": [
+   "REI-AGENT"
+  ],
+  "title": "REI unit test performs live network lookups",
+  "evidence": [
+   "netguard plugin run 2026-12-21: tests/test_scorer_structure.py::test_the_score_stays_inside_its_declared_range resolves www.realtor.com 9 times; proxy log showed 2 rejected CONNECTs to www.realtor.com during the normal suite run"
+  ],
+  "impact": "Nondeterministic test, leaks scraping traffic from CI, may hit a third-party site's ToS",
+  "fix": "Mock the property source in that test; add a socket guard to tests/conftest.py"
+ },
+ {
+  "id": "F-009",
+  "severity": "low",
+  "status": "verified",
+  "repos": [
+   "REI-AGENT"
+  ],
+  "title": "Fabricated surname/job title persist in owner prompt and health payload (open since SESSION_LOG 2026-12-01 item 4)",
+  "evidence": [
+   "backend/voice/agent.py:177 'You are Sophia Reyes, acquisitions coordinator'",
+   "backend/api/routes/health.py:123 default AGENT_FULL_NAME='Sophia Reyes'"
+  ],
+  "impact": "Not seller-facing; conflicts with AGENTS.md identity rule",
+  "fix": "Owner decision (PLAN_20261202 item 1.7)"
+ },
+ {
+  "id": "F-010",
+  "severity": "low",
+  "status": "verified",
+  "repos": [
+   "REI-AGENT"
+  ],
+  "title": "Inconsistent CALLING_HOURS_START defaults (8 vs 9)",
+  "evidence": [
+   "backend/alerts/email.py:87 default 8",
+   "backend/compliance/compliance.py default 9"
+  ],
+  "impact": "Different quiet-hour boundaries for email path vs compliance engine when env unset",
+  "fix": "Single constant module"
+ }
 ]

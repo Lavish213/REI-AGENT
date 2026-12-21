@@ -1,0 +1,11 @@
+Verified 44 migrated tables and 46 enums against all registered models
+Initialized frozen platform schema and recorded existing migration head
+Verified 44 migrated tables and 46 enums against all registered models
+Initialized frozen platform schema and recorded existing migration head
+Verified 44 migrated tables and 46 enums against all registered models
+Existing schema and migration head verified without changing application data
+Verified 44 migrated tables and 46 enums against all registered models
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+001_enum_additions (head)
+exit=0

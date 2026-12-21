@@ -67,16 +67,40 @@ Projects visible: `rei-agent` (`wklzcpmftcxftslsydtj`, ACTIVE), `Bob` (`ryfgdxfo
 - Approx live row counts: properties ~421, leads ~254, calls ~33, transcript_chunks ~104, bob_decisions ~760, bob_outbox ~798.
 - `Bob` project: `list_migrations` fails `PAM authentication failed for user "postgres"` — same failure SESSION_LOG §8 saw on 2026-12-01 (B-002).
 
-## Findings (summary; full records in findings.json)
+## Findings (summary; full records in findings.json — table generated)
 
 | ID | Sev | Status | Title |
 |---|---|---|---|
-| F-001 | High | VERIFIED | Cross-repo split merge: REI+Dashboard masters consume Bob's `bob_opportunity_overview`, whose migration and producer code exist only on Bob's unmerged branch; RPC absent live → `/api/bob/insights` returns 503 in production |
-| F-002 | High | VERIFIED (static) | Dashboard CI contract pins are stale: REI pinned at `5b6a2f5e` (144 commits behind master), Bob at `7d265ab` (3 behind Bob master, 19 behind the branch REI now depends on). REI CI pins Bob `7d265ab` too. Cross-repo contract CI therefore does not verify the code that ships |
-| F-003 | Medium | VERIFIED | The-Dashboard default branch is `phase6-transcript-runtime`; tooling/agents assuming main/master will audit or branch from the wrong base |
-| F-004 | Medium | VERIFIED | REI live migration history diverges from repo: 6 repo migrations unrecorded although their objects exist; fresh-environment replay order is unproven |
-| F-005 | Medium | VERIFIED (advisor) | Two SECURITY DEFINER budget-ceiling functions callable by anon/authenticated through PostgREST |
-| F-006 | Medium | OPEN-VERIFY | Security/safety fixes stranded on unmerged branches (REI `fix/signalwire-sha256-webhooks`, `fix/sophia-live-output-safeguards`; Dashboard `repair/login-rate-limit-20261024`, `security/zod4-lockfile-upgrade-20261025`) — content not yet diffed |
+| F-001 | high | verified | Bob opportunity-overview producer unmerged while consumers are merged and RPC is absent live |
+| F-002 | medium | verified | Cross-repo contract CI pins stale commits |
+| F-003 | medium | verified | Default branch is phase6-transcript-runtime |
+| F-004 | medium | verified | Live migration history diverges from repo migrations |
+| F-005 | medium | verified | SECURITY DEFINER budget-ceiling functions executable by anon/authenticated |
+| F-006 | info | refuted | Security/safety fixes on unmerged branches |
+| F-007 | high | verified | Sophia-Agent dependencies are completely unpinned; current pipecat breaks voice pipeline assembly |
+| F-008 | low | verified | REI unit test performs live network lookups |
+| F-009 | low | verified | Fabricated surname/job title persist in owner prompt and health payload (open since SESSION_LOG 2026-12-01 item 4) |
+| F-010 | low | verified | Inconsistent CALLING_HOURS_START defaults (8 vs 9) |
+
+## Verification of prior claims and test runs (generated from verification.json)
+
+| ID | Claim | Result |
+|---|---|---|
+| V-001 | bob_opportunity_overview absent in live rei-agent DB (SESSION_LOG 2026-12-01 §8) | CONFIRMED still absent |
+| V-002 | Bob project DB auth failing (SESSION_LOG §8) | CONFIRMED: PAM authentication failed for user postgres |
+| V-003 | Three PRs (Bob#9, Dashboard#22, REI#29) unmerged (SESSION_LOG §1) | PARTLY SUPERSEDED: REI#29 and Dashboard#22 merged (branches 0 ahead); Bob#9 branch still 16 ahead -> unmerged |
+| V-004 | THREE_REPO_AUDIT #82: REI call_brief_loader reads ready_for_call/expires_at/blocked_reasons/schema_version 0 times | REFUTED: _valid_brief checks schema_version=='2.0', ready_for_call is False (rejects True as forged authority), created<=now<expires, ttl<=168h, blocked_reasons; present since c792b14 (2026-10-11), i.e. before the Nov 7 audit. Suppression reason sets bob_suppression_flagged which injects a hard SUPPRESSION ON RECORD instruction (context_tracker.py:381) |
+| V-005 | #83 missing_box enum divergence | RESOLVED: loader accepts union {right_person, property_confirmed, identity, occupancy, condition, timeline, motivation, next_step, none} |
+| V-006 | #9.16 priority_callback read by 0 files | RESOLVED: backend/lib/db.py:562 orders outbound queue by priority_callback desc |
+| V-007 | #9.23 unbounded queries | STILL OPEN (heuristic): 221 .table( vs 78 .limit( in backend |
+| V-008 | /api/bob/insights missing from source-secret allowlist (SESSION_LOG §2) | FIXED on master |
+| V-009 | 'Feel free to text me anytime!' in drip.py (PLAN 1.1) | FIXED: no occurrences |
+| V-010 | AGENT_NAME documented but unread | FIXED: AGENTS.md now documents AGENT_FULL_NAME and notes AGENT_NAME is unread |
+| V-011 | Bob suite 3,455 passed (THREE_REPO_AUDIT) | REPRODUCED: 3455 passed, 17 skipped, 0 failed (evidence/bob-pytest.txt) |
+| V-012 | Dashboard backend 1299 passed (SESSION_LOG §3) | REPRODUCED: 1299 passed, 0 failed; ruff clean; schema roundtrip 44 tables/46 enums; alembic head 001_enum_additions. Note PG16 locally vs PG17 in CI |
+| V-013 | REI suite cannot run (pipecat missing) / 59 failures | SUPERSEDED: 4868 passed, 2 skipped, 0 failed on master 7fd2444 (evidence/rei-pytest.txt) |
+| V-014 | Sophia offline suite 450 passed (VERIFICATION.md) | Fresh resolve: 447 passed 3 failed (F-007); with pipecat 1.12.0: 450 passed |
+| V-015 | Cross-repo contract scripts pass | PASS at current heads (not just stale pins) |
 
 ## Blockers
 
