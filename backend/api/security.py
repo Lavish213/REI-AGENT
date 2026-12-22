@@ -47,6 +47,12 @@ class OperatorAuthentication(BaseHTTPMiddleware):
             if len(secret) < 32 or not hmac.compare_digest(secret.encode(), supplied.encode()):
                 return JSONResponse({"detail": "Source service authentication required"}, status_code=401)
             return await call_next(request)
+        if path.startswith("/api/suppression/"):
+            secret = os.environ.get("SHARED_SUPPRESSION_SECRET", "")
+            supplied = request.headers.get("x-shared-suppression-secret", "")
+            if len(secret) < 32 or not hmac.compare_digest(secret.encode(), supplied.encode()):
+                return JSONResponse({"detail": "Suppression partner authentication required"}, status_code=401)
+            return await call_next(request)
         if path == "/api/ingest/bob/brief-created":
             secret = os.environ.get("KARPATHYS_WEBHOOK_SECRET", "")
             supplied = request.headers.get("x-karpathys-secret", "")

@@ -1666,6 +1666,34 @@ def phone_is_do_not_call(phone: str) -> bool:
     return bool(response.data)
 
 
+def suppression_phone(phone: str) -> str:
+    return _suppression_phone(phone)
+
+
+def record_shared_suppressions(phones: list[str], reason: str, source: str) -> int:
+    phones = list(dict.fromkeys(_suppression_phone(phone) for phone in phones))
+    if not phones or len(phones) > 100:
+        raise ValueError("Invalid suppression batch")
+    if not isinstance(source, str) or not 0 < len(source) <= 64 or not isinstance(reason, str) or not 0 < len(reason) <= 128:
+        raise ValueError("Invalid suppression attribution")
+    tenant = configured_tenant_id()
+    for phone in phones:
+        stage_contact_suppression(tenant, phone, None, f"partner:{source}")
+    client = _get_client()
+    existing = client.table("dnc_list").select("phone").in_("phone", phones).limit(len(phones)).execute()
+    known = {row.get("phone") for row in existing.data or []}
+    added = [phone for phone in phones if phone not in known]
+    if added:
+        client.table("dnc_list").upsert([{"tenant_id": tenant, "phone": phone, "reason": reason} for phone in added], on_conflict="phone").execute()
+        for phone in added:
+            record_suppression_event(tenant, None, phone, method="partner_runtime", source=source, reason=reason, actor=source)
+    stored = client.table("dnc_list").select("phone").in_("phone", phones).limit(len(phones)).execute()
+    if {row.get("phone") for row in stored.data or []} != set(phones):
+        raise RuntimeError("Shared suppression was not stored")
+    logger.info("shared_suppression_recorded source={} count={} added={}", source, len(phones), len(added))
+    return len(added)
+
+
 def claim_due_callbacks(limit: int = 3) -> list[dict]:
     return _get_client().rpc("claim_due_callbacks", {"p_limit": limit}).execute().data or []
 

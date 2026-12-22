@@ -153,6 +153,7 @@ CARTESIA_API_KEY
 CARTESIA_VOICE_ID
 OPERATOR_API_TOKEN
 SOURCE_COMMAND_SECRET
+SHARED_SUPPRESSION_SECRET
 KARPATHYS_URL
 KARPATHYS_WEBHOOK_SECRET
 REDIS_URL
@@ -242,6 +243,10 @@ Notes that cost real debugging time
   the request path. A wrong PUBLIC_URL fails exactly like a bad key.
 - SOURCE_COMMAND_SECRET must be at least 32 characters and must match the
   dashboard's value. REI_COMMAND_URL is set on the dashboard, not here.
+- SHARED_SUPPRESSION_SECRET (at least 32 characters, its own value, never the
+  dashboard secret) lets Sophia-Agent check and add numbers on the shared
+  do-not-call list through /api/suppression/check and /api/suppression/record.
+  dnc_list in this database is the one list both voice runtimes honour.
 - OUTBOUND_ENABLED defaults to false in every reader. Nothing dials until it
   is set to true.
 - TENANT_ID is read in seven modules and scopes database access. It defaults

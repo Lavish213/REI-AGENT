@@ -404,3 +404,6 @@ app.include_router(appointments_router, prefix="/api")
 
 from backend.api.routes.bob import router as bob_router
 app.include_router(bob_router, prefix="/api")
+
+from backend.api.routes.suppression import router as suppression_router
+app.include_router(suppression_router, prefix="/api")
