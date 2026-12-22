@@ -38,5 +38,8 @@
   "OWNER: say whether Sophia-Agent is deployed and where its database is; fix Bob Supabase project credentials or confirm it is unused (B-002, F-012)",
   "AUDIT continuation: re-verify MASTER-ISSUES SYS-13..SYS-20 in Sophia-Agent; per-route auth sweep of REI (104 routes) and Dashboard RBAC; commit live-only migrations into repo diff (F-004) by dumping their definitions read-only",
   "AUDIT continuation: if the master prompt is re-attached, map its phases onto state.json phases and fill gaps"
- ]
+ ],
+ "architecture": {
+  "proposal": "ARCHITECTURE_PROPOSAL.md (2026-12-22, not approved): one voice runtime (REI), one UI (The-Dashboard), one contracts source, one migrations owner (REI), per-link secrets, nightly HEAD contract CI; monorepo optional later"
+ }
 }
