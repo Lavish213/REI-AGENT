@@ -77,12 +77,12 @@ Projects visible: `rei-agent` (`wklzcpmftcxftslsydtj`, ACTIVE), `Bob` (`ryfgdxfo
 | F-004 | medium | verified | Live migration history diverges from repo migrations |
 | F-005 | low | verified | SECURITY DEFINER budget-ceiling functions executable by anon/authenticated |
 | F-006 | info | refuted | Security/safety fixes on unmerged branches |
-| F-007 | high | verified | Sophia-Agent dependencies are completely unpinned; current pipecat breaks voice pipeline assembly |
+| F-007 | critical | fix-prepared | Sophia-Agent dependencies are completely unpinned; current pipecat breaks voice pipeline assembly |
 | F-008 | low | verified | REI unit test performs live network lookups |
 | F-009 | low | verified | Fabricated surname/job title persist in owner prompt and health payload (open since SESSION_LOG 2026-12-01 item 4) |
 | F-010 | low | verified | Inconsistent CALLING_HOURS_START defaults (8 vs 9) |
 | F-011 | high | verified | Both Next.js frontends (Next 16.4.2) now refuse to production-build: published security advisories |
-| F-012 | medium | verified | Sophia-Agent is a second, separately-persisted voice runtime whose database could not be located |
+| F-012 | high | verified | Sophia-Agent is a second, separately-persisted voice runtime whose database could not be located |
 | F-013 | low | verified | Deployment-relevant env vars still undocumented |
 
 ## Verification of prior claims and test runs (generated from verification.json)

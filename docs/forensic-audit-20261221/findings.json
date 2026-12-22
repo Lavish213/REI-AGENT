@@ -99,8 +99,8 @@
  },
  {
   "id": "F-007",
-  "severity": "high",
-  "status": "verified",
+  "severity": "critical",
+  "status": "fix-prepared",
   "repos": [
    "Sophia-Agent"
   ],
@@ -108,7 +108,8 @@
   "evidence": [
    "sophia-agent/requirements.txt has no version pins (pipecat-ai[...], fastapi, supabase, anthropic, ...); railway.json uses NIXPACKS so each build resolves latest",
    "Fresh install 2026-12-21 resolved pipecat-ai 1.19.0: 3 failed / 447 passed; failures TypeError 'SpeechTimeoutUserTurnStopStrategy' object is not iterable in backend/voice/agent.py build_user_turn_strategies (both smart-turn and fallback path)",
-   "Same tree with pipecat-ai==1.12.0 (REI's pin): 450 passed, 0 failed (evidence/sophia-pytest-pipecat1.12.txt)"
+   "Same tree with pipecat-ai==1.12.0 (REI's pin): 450 passed, 0 failed (evidence/sophia-pytest-pipecat1.12.txt)",
+   "2026-12-22 owner confirmed Sophia-Agent is LIVE. Fix branch Lavish213/Sophia-Agent fix/pin-dependencies @4846955: requirements.in (pipecat-ai==1.12.0) + compiled lock requirements.txt (uv, universal, py3.11); clean 3.11 install -> 450 passed. Not merged (merge to main likely redeploys production)."
   ],
   "impact": "Any rebuild/redeploy of Sophia-Agent today produces a runtime whose call pipeline cannot be constructed (the fallback path is outside the try/except, so the TypeError propagates) \u2014 every call fails at setup",
   "fix": "Pin all Sophia-Agent deps (lockfile, e.g. uv pip compile with hashes as REI does); pin pipecat-ai==1.12.0 or adapt UserTurnStrategies(stop=[...]) for >=1.19"
@@ -178,7 +179,7 @@
  },
  {
   "id": "F-012",
-  "severity": "medium",
+  "severity": "high",
   "status": "verified",
   "repos": [
    "Sophia-Agent",
@@ -189,10 +190,15 @@
    "Sophia-Agent Procfile runs web, worker (bob.main), dialer (dialer.main), discovery; own migrations 0001-0011 (seller_memory, reddit_matches, buyers, deal_blasts, lead_intel_packets, worker_runs, email_messages)",
    "None of those tables exist in live rei-agent public schema (query 2026-12-21)",
    "Bob Supabase project unreadable (PAM auth failure) - Sophia's DB may be there or nowhere",
-   "No CI run since 2026-10-13; deps unpinned (F-007)"
+   "No CI run since 2026-10-13; deps unpinned (F-007)",
+   "2026-12-22 owner confirmed Sophia-Agent is LIVE",
+   "dialer/worker.py: run_loop places outbound calls every dialer_interval_minutes (10) for get_leads_for_outbound(min_score=0); NO OUTBOUND_ENABLED-style kill switch exists in Sophia-Agent settings (backend/lib/config.py)",
+   "backend/compliance/compliance.py check_call_allowed: opted_out, dnc_blocked, hours, dnc_list on its OWN database; fails closed on exception. No read of REI suppression/DNC",
+   "Opener discloses AI (agent.py:214) and runtime prompt forbids denying AI; settings default agent_name=\"Sophia Reyes\"",
+   "Bob Supabase project also rejects supabase_read_only_user (PAM) 2026-12-22 -> cannot see whether Sophia-Agent has dialed"
   ],
-  "impact": "Cannot prove Sophia-Agent is not deployed/dialing. docs/system-audit/ARCHITECTURE.md warns both voice agents must not run against the same leads; with separate DBs, suppression recorded in one runtime is invisible to the other",
-  "fix": "Owner: state whether Sophia-Agent is deployed anywhere (Railway services list). If not, archive the repo; if yes, share the suppression source of truth with REI before any outbound"
+  "impact": "A person who opts out through REI (call, SMS, email) can still be called by Sophia-Agent, and vice versa, if the same phone exists in both lead sets. Sophia-Agent auto-dials whenever its dialer service runs, with no global off switch.",
+  "fix": "Immediate (owner): confirm in Railway whether the Sophia-Agent \"dialer\" service is running; stop it until suppression is shared. Engineering: add OUTBOUND_ENABLED default false to Sophia-Agent; make both runtimes check one shared suppression source (REI dnc_list/suppression_events) before dialing."
  },
  {
   "id": "F-013",

@@ -31,6 +31,8 @@
   "8_synthesis_and_grades": "done (see SYNTHESIS.md)"
  },
  "next_actions": [
+  "OWNER: check Railway for the Sophia-Agent dialer service; stop it until suppression is shared (F-012)",
+  "OWNER: merge Sophia-Agent fix/pin-dependencies (prepared, 450 passed) before any redeploy (F-007)",
   "OWNER (no engineering): merge Bob PR #9 (verified safe, V-018), then apply bob-intelligence-/supabase/migrations/20261108_bob_opportunity_overview.sql to rei-agent -> closes F-001",
   "ENGINEERING PR (not done by audit): upgrade next from 16.4.2 to the patched release in the-dashboard/frontend and rei-agent/dashboard; run full CI -> closes F-011",
   "ENGINEERING PR: pin Sophia-Agent deps (lockfile; pipecat-ai==1.12.0) -> closes F-007; or OWNER archives Sophia-Agent (F-012)",
@@ -40,6 +42,10 @@
   "AUDIT continuation: if the master prompt is re-attached, map its phases onto state.json phases and fill gaps"
  ],
  "architecture": {
-  "proposal": "ARCHITECTURE_PROPOSAL.md (2026-12-22, not approved): one voice runtime (REI), one UI (The-Dashboard), one contracts source, one migrations owner (REI), per-link secrets, nightly HEAD contract CI; monorepo optional later"
+  "proposal": "ARCHITECTURE_PROPOSAL.md (2026-12-22, not approved): one voice runtime (REI), one UI (The-Dashboard), one contracts source, one migrations owner (REI), per-link secrets, nightly HEAD contract CI; monorepo optional later",
+  "proposal_note": "Sophia-Agent live: step 2 (retire) must become migrate-then-retire; first share suppression and add a kill switch"
+ },
+ "owner_answers": {
+  "2026-12-22": "Sophia-Agent is live"
  }
 }
