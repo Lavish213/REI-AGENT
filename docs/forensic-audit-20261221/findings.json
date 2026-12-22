@@ -180,7 +180,7 @@
  {
   "id": "F-012",
   "severity": "high",
-  "status": "verified",
+  "status": "fix-prepared",
   "repos": [
    "Sophia-Agent",
    "REI-AGENT"
@@ -195,7 +195,8 @@
    "dialer/worker.py: run_loop places outbound calls every dialer_interval_minutes (10) for get_leads_for_outbound(min_score=0); NO OUTBOUND_ENABLED-style kill switch exists in Sophia-Agent settings (backend/lib/config.py)",
    "backend/compliance/compliance.py check_call_allowed: opted_out, dnc_blocked, hours, dnc_list on its OWN database; fails closed on exception. No read of REI suppression/DNC",
    "Opener discloses AI (agent.py:214) and runtime prompt forbids denying AI; settings default agent_name=\"Sophia Reyes\"",
-   "Bob Supabase project also rejects supabase_read_only_user (PAM) 2026-12-22 -> cannot see whether Sophia-Agent has dialed"
+   "Bob Supabase project also rejects supabase_read_only_user (PAM) 2026-12-22 -> cannot see whether Sophia-Agent has dialed",
+   "2026-12-22 fix branches (unmerged): REI-AGENT feat/shared-suppression (POST /api/suppression/check|record behind SHARED_SUPPRESSION_SECRET; 21 new tests, full suite 4889 passed); Sophia-Agent feat/outbound-switch-shared-suppression on top of fix/pin-dependencies (OUTBOUND_ENABLED default false in dialer + place_outbound_call; compliance checks REI shared list and fails closed; STOP pushes + pre-run sync; 29 new tests, full suite 479 passed). Each changed file mutation-checked: reverting it fails >=1 new test."
   ],
   "impact": "A person who opts out through REI (call, SMS, email) can still be called by Sophia-Agent, and vice versa, if the same phone exists in both lead sets. Sophia-Agent auto-dials whenever its dialer service runs, with no global off switch.",
   "fix": "Immediate (owner): confirm in Railway whether the Sophia-Agent \"dialer\" service is running; stop it until suppression is shared. Engineering: add OUTBOUND_ENABLED default false to Sophia-Agent; make both runtimes check one shared suppression source (REI dnc_list/suppression_events) before dialing."

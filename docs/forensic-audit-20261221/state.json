@@ -31,8 +31,10 @@
   "8_synthesis_and_grades": "done (see SYNTHESIS.md)"
  },
  "next_actions": [
-  "OWNER: check Railway for the Sophia-Agent dialer service; stop it until suppression is shared (F-012)",
-  "OWNER: merge Sophia-Agent fix/pin-dependencies (prepared, 450 passed) before any redeploy (F-007)",
+  "OWNER: in Railway, check whether Sophia-Agent dialer service is running; stop it until rollout below completes",
+  "OWNER rollout order: (1) merge+deploy REI feat/shared-suppression with SHARED_SUPPRESSION_SECRET set (>=32 chars, new value); (2) set Sophia-Agent SHARED_SUPPRESSION_URL=<REI https origin>, SHARED_SUPPRESSION_SECRET=<same>, OUTBOUND_ENABLED=false; (3) merge fix/pin-dependencies then feat/outbound-switch-shared-suppression; (4) only then set OUTBOUND_ENABLED=true if calling should resume",
+  "Follow-up not done: Sophia-Agent outbound SMS is not behind OUTBOUND_ENABLED (only calls); SMS does check the shared list. REI does not yet push its own STOPs anywhere \u2014 not needed because Sophia reads REI directly",
+  "Follow-up not done: email-channel suppression is not shared (phone only)",
   "OWNER (no engineering): merge Bob PR #9 (verified safe, V-018), then apply bob-intelligence-/supabase/migrations/20261108_bob_opportunity_overview.sql to rei-agent -> closes F-001",
   "ENGINEERING PR (not done by audit): upgrade next from 16.4.2 to the patched release in the-dashboard/frontend and rei-agent/dashboard; run full CI -> closes F-011",
   "ENGINEERING PR: pin Sophia-Agent deps (lockfile; pipecat-ai==1.12.0) -> closes F-007; or OWNER archives Sophia-Agent (F-012)",
@@ -46,6 +48,12 @@
   "proposal_note": "Sophia-Agent live: step 2 (retire) must become migrate-then-retire; first share suppression and add a kill switch"
  },
  "owner_answers": {
-  "2026-12-22": "Sophia-Agent is live"
+  "2026-12-22": "Sophia-Agent is live",
+  "2026-12-22b": "Do both: off switch and shared do-not-call list"
+ },
+ "fix_branches": {
+  "Sophia-Agent fix/pin-dependencies": "F-007, merge first",
+  "Sophia-Agent feat/outbound-switch-shared-suppression": "F-012, based on fix/pin-dependencies",
+  "REI-AGENT feat/shared-suppression": "F-012 server side, deploy before Sophia branch"
  }
 }
